@@ -129,6 +129,7 @@ class DemoReplaySyncOrchestratorNode : public rclcpp::Node {
   bool single_button_ = true;
   int button_index_ = 0;
   bool use_csv_playback_;
+  double master_frame_offset_deg_ = 90.0;
   // Anchored /target_pose of the recorder (demo mode); forwarded to demo_replay_sync.launch.py.
   bool anchor_enabled_ = false;
   std::vector<double> anchor_position_m_;

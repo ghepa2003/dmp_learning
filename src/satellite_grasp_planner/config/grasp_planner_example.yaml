@@ -17,7 +17,7 @@
 /**:
   ros__parameters:
     satellite_rotation_axis: [0.0, 0.0, 1.0]
-    satellite_rotation_center: [0.75, 0.0, 0.35]
+    satellite_rotation_center: [0.000, 0.745, 0.6515]
     satellite_rotation_angular_velocity_deg_s: -2.0   # signed: CW seen from +axis, matches free_target_object's wz below
     satellite_odom_topic: "/free_target_object/odometry"
     satellite_q_ref: [0.0, 0.0, 0.0, 1.0]              # x, y, z, w - identity
@@ -33,15 +33,15 @@ grasp_planner_node:
     # center_world/axis_world below are IGNORED by the selection pipeline (buildSelectionInputs()
     # overwrites both with the snapshot's satellite_rotation_center/axis) - they exist here only so
     # checkCubeCenterMatchesRotationCenter/checkCubeAxisMatchesRotationAxis can catch a typo'd mismatch.
-    cube_geometry.center_world: [0.75, 0.0, 0.35]      # MUST equal satellite_rotation_center
+    cube_geometry.center_world: [0.000, 0.745, 0.6515]      # MUST equal satellite_rotation_center
     cube_geometry.axis_world: [0.0, 0.0, 1.0]           # MUST equal satellite_rotation_axis
-    cube_geometry.cube_side_m: 0.150
-    cube_geometry.standoff_m: 0.08
+    cube_geometry.cube_side_m: 0.213
+    cube_geometry.standoff_m: 0.1035
     cube_geometry.collar_radius_m: 0.0725   # OUTER radius of the collar cylinder (collision, SDF)
     # Radius of the grasp points on the rim (mid-wall). Optional: if omitted it defaults to collar_radius_m,
     # which replicates the behaviour from before this parameter existed.
     cube_geometry.grasp_radius_m: 0.068
-    # cube_geometry.grasp_depth_m: 0.0   # contact point x_c = rim - depth (rim = side/2 + standoff); default 0 = on the rim
+    cube_geometry.grasp_depth_m: 0.0125   # contact point x_c = rim - depth (rim = side/2 + standoff); default 0 = on the rim
     cube_geometry.face_normal_body: [1.0, 0.0, 0.0]
     cube_geometry.wall_thickness_m: 0.009
     omega_consistency_tol_deg_per_s: 0.1

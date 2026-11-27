@@ -89,6 +89,7 @@ def _nodes(context, *_args, **_kwargs):
             # this node has only this->now() (no timers) but that still needs to
             # follow /clock for the demo timestamps / tau to be sim-time.
             'use_sim_time': True,
+            'master_frame_offset_deg': LaunchConfiguration('master_frame_offset_deg'),
             'output_demo_csv_path': demo_csv,
             'output_yaml_path': weights_yaml,
             **anchor_params,
@@ -145,5 +146,8 @@ def generate_launch_description():
         DeclareLaunchArgument(
             'anchor_orientation_xyzw', default_value='',
             description='Anchor unit quaternion "x,y,z,w"; required when anchor_enabled=true.'),
+        DeclareLaunchArgument(
+            'master_frame_offset_deg', default_value='90.0',
+            description='Master stilo to robot base frame rotation about Z [deg] (default 90.0).'),
         OpaqueFunction(function=_nodes),
     ])

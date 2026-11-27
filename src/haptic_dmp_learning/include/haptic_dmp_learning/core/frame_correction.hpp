@@ -53,10 +53,21 @@ inline const Eigen::Quaterniond& frameOffsetQuaternion() {
   return q_offset;
 }
 
+/// Compute quaternion for an arbitrary mounting offset angle around Z.
+inline Eigen::Quaterniond frameOffsetQuaternion(double angle_rad) {
+  return Eigen::Quaterniond(Eigen::AngleAxisd(angle_rad, frameOffsetAxis()));
+}
+
 /// Re-express a position given in the Geomagic base frame (omni_base) in the
 /// Franka base frame (fer_link0).
 inline Eigen::Vector3d rotatePosition(const Eigen::Vector3d& p_geomagic) {
   return frameOffsetQuaternion() * p_geomagic;
+}
+
+/// Re-express a position given in the Geomagic base frame (omni_base) in the
+/// Franka base frame (fer_link0) with configurable offset angle around Z.
+inline Eigen::Vector3d rotatePosition(const Eigen::Vector3d& p_geomagic, double angle_rad) {
+  return frameOffsetQuaternion(angle_rad) * p_geomagic;
 }
 
 /// Re-express an orientation given in the Geomagic base frame (omni_base) in
@@ -65,6 +76,12 @@ inline Eigen::Vector3d rotatePosition(const Eigen::Vector3d& p_geomagic) {
 /// orientation is written in, it does not rotate a vector by it.
 inline Eigen::Quaterniond rotateOrientation(const Eigen::Quaterniond& q_geomagic) {
   return frameOffsetQuaternion() * q_geomagic;
+}
+
+/// Re-express an orientation given in the Geomagic base frame (omni_base) in
+/// the Franka base frame (fer_link0) with configurable offset angle around Z.
+inline Eigen::Quaterniond rotateOrientation(const Eigen::Quaterniond& q_geomagic, double angle_rad) {
+  return frameOffsetQuaternion(angle_rad) * q_geomagic;
 }
 
 }  // namespace frame_correction

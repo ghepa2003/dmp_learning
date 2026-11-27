@@ -35,7 +35,12 @@ def generate_launch_description():
 
     use_csv_playback = LaunchConfiguration('use_csv_playback')
     params_file = LaunchConfiguration('params_file')
+    master_frame_offset_deg = LaunchConfiguration('master_frame_offset_deg')
 
+    master_frame_offset_deg_arg = DeclareLaunchArgument(
+        'master_frame_offset_deg',
+        default_value='90.0',
+        description='Master stilo to robot base frame rotation about Z [deg]')
     use_csv_playback_arg = DeclareLaunchArgument(
         'use_csv_playback',
         default_value='true',
@@ -52,7 +57,7 @@ def generate_launch_description():
         executable='live_demo_recorder_node',
         name='live_demo_recorder_node',
         output='screen',
-        parameters=[params_file],
+        parameters=[params_file, {'master_frame_offset_deg': master_frame_offset_deg}],
     )
 
     csv_master_pose_player_node = Node(
@@ -65,6 +70,7 @@ def generate_launch_description():
     )
 
     return LaunchDescription([
+        master_frame_offset_deg_arg,
         use_csv_playback_arg,
         params_file_arg,
         live_demo_recorder_node,

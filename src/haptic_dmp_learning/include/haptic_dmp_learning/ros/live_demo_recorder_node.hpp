@@ -96,6 +96,7 @@ class LiveDemoRecorderNode : public rclcpp::Node {
   core::anchored_target::State anchor_state_;
 
   // Parameters
+  double master_frame_offset_rad_ = 0.0;
   std::string master_pose_topic_;
   std::string target_pose_topic_;
   std::string buttons_topic_;

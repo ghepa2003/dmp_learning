@@ -278,6 +278,10 @@ if(BUILD_TESTING)
   ament_add_gtest(test_target_spawn_args test/test_target_spawn_args.cpp)
   target_link_libraries(test_target_spawn_args ${PROJECT_NAME}_core)
 
+  # demo_replay_sync recording launch argument vector of the orchestrator (header-only, no ROS).
+  ament_add_gtest(test_recording_launch_args test/test_recording_launch_args.cpp)
+  target_link_libraries(test_recording_launch_args ${PROJECT_NAME}_core)
+
   ament_add_gtest(test_velocity_feedforward test/test_velocity_feedforward.cpp)
   target_link_libraries(test_velocity_feedforward ${PROJECT_NAME}_core)
 

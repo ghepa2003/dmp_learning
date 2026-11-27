@@ -59,6 +59,8 @@ LiveDemoRecorderNode::LiveDemoRecorderNode()
   }
 
   // 2. Declare topic names and output file paths
+  const double offset_deg = this->declare_parameter<double>("master_frame_offset_deg", 90.0);
+  master_frame_offset_rad_ = offset_deg * M_PI / 180.0;
   master_pose_topic_ = this->declare_parameter<std::string>("master_pose_topic", "/master_pose_raw");
   target_pose_topic_ = this->declare_parameter<std::string>("target_pose_topic", "/target_pose");
   buttons_topic_ = this->declare_parameter<std::string>("buttons_topic", "/touch0/buttons");
@@ -180,10 +182,12 @@ void LiveDemoRecorderNode::masterPoseCallback(const geometry_msgs::msg::PoseStam
   // definition of this rotation (and its hardware-verification status) lives
   // in core/frame_correction.hpp.
   const Eigen::Vector3d position = core::frame_correction::rotatePosition(
-      Eigen::Vector3d(msg->pose.position.x, msg->pose.position.y, msg->pose.position.z));
+      Eigen::Vector3d(msg->pose.position.x, msg->pose.position.y, msg->pose.position.z),
+      master_frame_offset_rad_);
   Eigen::Quaterniond orient = core::frame_correction::rotateOrientation(
       Eigen::Quaterniond(msg->pose.orientation.w, msg->pose.orientation.x,
-                         msg->pose.orientation.y, msg->pose.orientation.z));
+                         msg->pose.orientation.y, msg->pose.orientation.z),
+      master_frame_offset_rad_);
   orient.normalize();
 
   // Mirror the frame-corrected pose (not the raw message) onto /target_pose

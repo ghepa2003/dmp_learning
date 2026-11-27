@@ -4,6 +4,7 @@
 #include "haptic_dmp_learning/core/anchored_target.hpp"
 #include "haptic_dmp_learning/core/button_sequencer.hpp"
 #include "haptic_dmp_learning/core/gripper_ramp.hpp"
+#include "haptic_dmp_learning/core/recording_launch_args.hpp"
 #include "haptic_dmp_learning/core/target_spawn_args.hpp"
 
 #include <sys/types.h>
@@ -34,18 +35,6 @@ constexpr double kStartEdgeGapSec = 0.2;
 
 std::string numArg(const std::string& key, double v) {
   return key + ":=" + std::to_string(v);
-}
-// "%.17g" round-trips a double; std::to_string (6 decimals) would break the unit-norm check of
-// the anchor quaternion in the recorder.
-std::string listArg(const std::string& key, const std::vector<double>& v) {
-  std::string out = key + ":=";
-  for (std::size_t i = 0; i < v.size(); ++i) {
-    char buf[40];
-    std::snprintf(buf, sizeof(buf), "%.17g", v[i]);
-    out += (i ? "," : "");
-    out += buf;
-  }
-  return out;
 }
 double secElapsed(std::chrono::steady_clock::time_point since) {
   return std::chrono::duration<double>(std::chrono::steady_clock::now() - since).count();
@@ -152,6 +141,7 @@ DemoReplaySyncOrchestratorNode::DemoReplaySyncOrchestratorNode()
         "demo_replay_sync_orchestrator: invalid 'debounce_s': " + std::string(e.what()));
   }
   use_csv_playback_ = this->declare_parameter<bool>("use_csv_playback", true);
+  master_frame_offset_deg_ = this->declare_parameter<double>("master_frame_offset_deg", 90.0);
   // Anchored recorder /target_pose (default off). Same checks as the recorder, so a bad value
   // fails here at start-up instead of inside the child launch.
   anchor_enabled_ = this->declare_parameter<bool>("anchor_enabled", false);
@@ -463,18 +453,15 @@ void DemoReplaySyncOrchestratorNode::tick() {
       break;
 
     case Phase::kLaunchRecording: {  // demo only
-      std::vector<std::string> argv = {
-          "ros2", "launch", "haptic_dmp_learning", "demo_replay_sync.launch.py",
-          "run_id:=" + run_id_,
-          std::string("use_csv_playback:=") + (use_csv_playback_ ? "true" : "false")};
-      if (!demo_csv_path_.empty()) {  // empty: argv identical to before
-        argv.push_back("demo_csv_path:=" + demo_csv_path_);
-      }
-      if (anchor_enabled_) {  // anchor_enabled=false: argv identical to before
-        argv.push_back("anchor_enabled:=true");
-        argv.push_back(listArg("anchor_position_m", anchor_position_m_));
-        argv.push_back(listArg("anchor_orientation_xyzw", anchor_orientation_xyzw_));
-      }
+      core::recording_launch::RecordingLaunchParams rp;
+      rp.run_id = run_id_;
+      rp.use_csv_playback = use_csv_playback_;
+      rp.demo_csv_path = demo_csv_path_;
+      rp.anchor_enabled = anchor_enabled_;
+      rp.anchor_position_m = anchor_position_m_;
+      rp.anchor_orientation_xyzw = anchor_orientation_xyzw_;
+      rp.master_frame_offset_deg = master_frame_offset_deg_;
+      const auto argv = core::recording_launch::buildRecordingLaunchArgs(rp);
       launchChild(argv, "recording_launch");
       buttons_sub_ = this->create_subscription<sensor_msgs::msg::Joy>(
           buttons_topic_, rclcpp::QoS(10),
