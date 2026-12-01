@@ -102,6 +102,8 @@ class GripperWorker {
     double width = 0.0;
     bool state_valid = false;
     std::string error;          ///< last error text ("" = none)
+    std::uint64_t read_seq = 0; ///< logging only: +1 at every state update from readState() (poll or after a command)
+    double read_t_s = 0.0;      ///< logging only: CLOCK_MONOTONIC time of that update
   };
 
   GripperWorker(std::unique_ptr<IGripper> g, const GripperParams& p);

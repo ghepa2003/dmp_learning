@@ -673,7 +673,7 @@ void printFrictionFf(const Config& cfg) {
 }
 
 /// Sidecar <csv>.meta.txt: which config produced the log (path + SHA-256) and the friction_ff settings.
-void writeMeta(const Config& cfg, const std::string& csv_path) {
+void writeMeta(const Config& cfg, const std::string& csv_path, const std::string& gripper_csv = "") {
   try {
     const std::string meta = csv_path + ".meta.txt";
     std::FILE* f = std::fopen(meta.c_str(), "wx");
@@ -684,6 +684,7 @@ void writeMeta(const Config& cfg, const std::string& csv_path) {
     std::fprintf(f, "git_head: %s\ngit_dirty: %s\ngit_diff_sha256: %s\n", RR_GIT_HEAD, RR_GIT_DIRTY, RR_GIT_DIFF_SHA256);
     std::fprintf(f, "friction_ff.enabled: %s\nfriction_ff.alpha: %.9g\nfriction_ff.eps_v_rad_s: %.9g\nfriction_ff.dls_lambda: %.9g\n",
                  ff.enabled ? "true" : "false", ff.alpha, ff.eps_v_rad_s, ff.dls_lambda);
+    if (!gripper_csv.empty()) std::fprintf(f, "gripper_csv: %s\n", gripper_csv.c_str());
     std::fclose(f);
     std::printf("log meta written: %s\n", meta.c_str());
   } catch (const std::exception& e) {
@@ -691,11 +692,11 @@ void writeMeta(const Config& cfg, const std::string& csv_path) {
   }
 }
 
-void writeLog(const ReplayLoop& loop, const Config& cfg, const std::string& path) {
+void writeLog(const ReplayLoop& loop, const Config& cfg, const std::string& path, const std::string& gripper_csv = "") {
   std::string err;
   if (loop.logger().writeCsv(path, &err)) {
     std::printf("log written: %s (%zu rows)\n", path.c_str(), loop.logger().size());
-    writeMeta(cfg, path);
+    writeMeta(cfg, path, gripper_csv);
   } else {
     std::fprintf(stderr, "ERROR: log not written: %s\n", err.c_str());
   }
@@ -1331,8 +1332,17 @@ int runTask(const Cli& cli, const Config& cfg, const std::string& urdf_xml) {
                 static_cast<unsigned long long>(th.max_fail_streak), th.max_rx_age_s, th.max_task_period_s * 1e3);
   }
   printTaskFigures(machine);
-  writeLog(loop, cfg, csv_path);
-  std::string err;
+  std::string err, gripper_csv;
+  if (rt && gw) {  // only with gripper.enabled (gw exists)
+    gripper_csv = base + "_gripper.csv";
+    if (rt->writeGripperCsv(gripper_csv, &err)) {
+      std::printf("gripper log written: %s\n", gripper_csv.c_str());
+    } else {
+      std::fprintf(stderr, "ERROR: gripper log: %s\n", err.c_str());
+      gripper_csv += " (NOT written)";
+    }
+  }
+  writeLog(loop, cfg, csv_path, gripper_csv);
   if (tlog.writeCsv(base + "_task.csv", &err)) {
     std::printf("task log written: %s_task.csv (%zu rows)\n", base.c_str(), tlog.size());
   } else {

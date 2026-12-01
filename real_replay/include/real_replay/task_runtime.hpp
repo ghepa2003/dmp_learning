@@ -222,6 +222,9 @@ class TaskRuntime : private IActionSink {
     double max_rx_age_s = 0.0;  ///< max of now - sat.rx_s over the run (after the first valid sample)
   };
   TaskHealth health() const { return health_; }
+  /// <base>_gripper.csv: one row per new hand state reading and per gripper command (recorded by the task thread).
+  /// Call after finish() (threads joined). Mode "wx": never overwrites.
+  bool writeGripperCsv(const std::string& path, std::string* err) const;
 
  private:
   void rxLoop();
@@ -249,6 +252,16 @@ class TaskRuntime : private IActionSink {
   std::atomic<std::uint32_t> tx_seq_{0};
   std::atomic<std::uint64_t> rej_[5];
   TaskHealth health_;  ///< written by the task thread only; read after finish() (join)
+  /// Gripper log (logging only): written by the task thread only, read after finish() (join).
+  struct GripLogRec {
+    double t_mono_s;
+    const char* event;  ///< "read" | "cmd_open" | "cmd_grasp"
+    std::uint32_t cmd_id;
+    grip::GripperWorker::Status g;
+    int task_state;
+  };
+  std::vector<GripLogRec> grip_log_;
+  std::uint64_t grip_last_read_seq_ = 0;
   std::thread rx_, hb_, task_, confirm_;
 };
 

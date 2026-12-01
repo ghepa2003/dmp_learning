@@ -325,6 +325,24 @@ void TaskRuntime::sendStop(bool hard) {
 void TaskRuntime::gripper(GripperCmd c, std::uint32_t id) {
   if (!grip_) return;
   grip_->request(c == GripperCmd::kOpen ? grip::GripperWorker::Kind::kOpen : grip::GripperWorker::Kind::kGrasp, id);
+  grip_log_.push_back({monoNow(), c == GripperCmd::kOpen ? "cmd_open" : "cmd_grasp", id, grip_->status(),
+                       static_cast<int>(m_.state())});  // logging only (task thread)
+}
+
+bool TaskRuntime::writeGripperCsv(const std::string& path, std::string* err) const {
+  std::FILE* f = std::fopen(path.c_str(), "wx");
+  if (!f) {
+    if (err) *err = "cannot create '" + path + "'";
+    return false;
+  }
+  std::fprintf(f, "t_mono_s,event,cmd_id,width_m,is_grasped,state_valid,busy_id,done_id,done_ok,task_state,task_state_name\n");
+  for (const GripLogRec& r : grip_log_) {
+    std::fprintf(f, "%.6f,%s,%u,%.6f,%d,%d,%u,%u,%d,%d,%s\n", r.t_mono_s, r.event, static_cast<unsigned>(r.cmd_id), r.g.width,
+                 r.g.is_grasped ? 1 : 0, r.g.state_valid ? 1 : 0, static_cast<unsigned>(r.g.busy_id), static_cast<unsigned>(r.g.done_id),
+                 r.g.done_ok ? 1 : 0, r.task_state, toString(static_cast<TaskState>(r.task_state)));
+  }
+  std::fclose(f);
+  return true;
 }
 
 SatSnapshotReader::Result SatSnapshotReader::read(const sat::LatestValue<SatSample>& src, SatSample& out) {
@@ -505,6 +523,10 @@ void TaskRuntime::taskLoop() {
       in.grip_is_grasped = g.is_grasped;
       in.grip_state_valid = g.state_valid;
       in.grip_width = g.state_valid ? g.width : kNaN;
+      if (g.read_seq != grip_last_read_seq_) {  // logging only: a new hand state reading
+        grip_last_read_seq_ = g.read_seq;
+        grip_log_.push_back({g.read_t_s, "read", 0, g, static_cast<int>(m_.state())});
+      }
     }
 
     if (m_.needsValidation() && in.activation_ready && in.sat_have && in.now_s - in.sat.rx_s < hw_.p.sat_timeout_s) runValidation(in);

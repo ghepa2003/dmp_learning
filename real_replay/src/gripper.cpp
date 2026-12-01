@@ -130,6 +130,8 @@ void GripperWorker::loop() {
         st_.is_grasped = gs.is_grasped;
         st_.width = gs.width;
       }
+      ++st_.read_seq;  // logging only
+      st_.read_t_s = monoNow();
       if (!pending_ && !quit_) cv_.wait_for(l, std::chrono::duration<double>(p_.poll_period_s));
       continue;
     }
@@ -160,6 +162,8 @@ void GripperWorker::loop() {
       st_.state_valid = true;
       st_.is_grasped = gs.is_grasped;
       st_.width = gs.width;
+      ++st_.read_seq;  // logging only
+      st_.read_t_s = monoNow();
     }
   }
 }
