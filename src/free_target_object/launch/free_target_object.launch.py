@@ -80,18 +80,18 @@ def _resolve_world_name():
 _ARG_DEFAULTS = {
     "name": ("free_target_object", "Model name in Gazebo"),
     "world": ("", "Target Gazebo world name (empty => resolved from /gazebo/worlds)"),
-    "x": ("0.0", "Spawn X in the world frame [m]"),
-    "y": ("0.0", "Spawn Y in the world frame [m]"),
-    "z": ("0.0", "Spawn Z in the world frame [m]"),
+    "x": ("0.000", "Spawn X in the world frame [m]"),
+    "y": ("0.745", "Spawn Y in the world frame [m]"),
+    "z": ("0.6515", "Spawn Z in the world frame [m]"),
     "roll": ("0.0", "Spawn roll [rad]"),
     "pitch": ("0.0", "Spawn pitch [rad]"),
     "yaw": ("0.0", "Spawn yaw [rad]"),
     # Mass and inertia live ONLY in the xacro (real satellite, CAD). Empty => use the xacro default;
     # a non-empty value overrides it.
     "mass": ("", "Link mass [kg]; empty => xacro default (4.412, real satellite)"),
-    "size_x": ("0.150", "Cube edge length along X [m]"),
-    "size_y": ("0.150", "Cube edge length along Y [m]"),
-    "size_z": ("0.150", "Cube edge length along Z [m]"),
+    "size_x": ("0.213", "Cube edge length along X [m]"),
+    "size_y": ("0.184", "Cube edge length along Y [m]"),
+    "size_z": ("0.207", "Cube edge length along Z [m]"),
     "ixx": ("", "Inertia Ixx [kg m^2], model frame; empty => xacro default; 0 => homogeneous-box formula"),
     "iyy": ("", "Inertia Iyy [kg m^2], model frame; empty => xacro default; 0 => homogeneous-box formula"),
     "izz": ("", "Inertia Izz [kg m^2], model frame; empty => xacro default; 0 => homogeneous-box formula"),
@@ -100,7 +100,7 @@ _ARG_DEFAULTS = {
     "iyz": ("", "Inertia product Iyz [kg m^2], model frame; empty => xacro default"),
     "satellite_color": ("0.85 0.45 0.10 1", "Mesh visual colour 'r g b a' (ambient = diffuse); quote it on the command line"),
     "show_rotation_marker": ("false", "Add a red non-colliding bar on the +z face to make the rotation visible"),
-    "use_mesh": ("true", "Visual = CAD mesh satellite_m.stl (collision stays primitive); false => box visual"),
+    "use_mesh": ("false", "Visual = CAD mesh satellite_m.stl (collision stays primitive); false => box visual"),
     "wx": ("0.0", "Initial angular velocity about body X [rad/s] (BODY frame, not world: measured in G22)"),
     "wy": ("0.0", "Initial angular velocity about body Y [rad/s] (BODY frame, not world: measured in G22)"),
     "wz": ("0.0", "Initial angular velocity about body Z [rad/s] (BODY frame, not world: measured in G22)"),
@@ -114,7 +114,7 @@ _ARG_DEFAULTS = {
     # tools/check_collar_defaults.py fails if they diverge.
     "collar_radius_m": ("0.0725", "Collar OUTER radius [m]"),
     "wall_thickness_m": ("0.009", "Collar radial wall thickness [m]"),
-    "standoff_m": ("0.08", "Collar length along +x from the cube face [m]"),
+    "standoff_m": ("0.1035", "Collar length along +x from the cube face [m]"),
 }
 
 

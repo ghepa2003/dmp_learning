@@ -60,9 +60,9 @@
        Products are entered as the matrix entries (SDF convention). Nominal values: dynamics is
        not the objective here. -->
   <xacro:arg name="mass" default="4.412"/>
-  <xacro:arg name="size_x" default="0.150"/>
-  <xacro:arg name="size_y" default="0.150"/>
-  <xacro:arg name="size_z" default="0.150"/>
+  <xacro:arg name="size_x" default="0.213"/>
+  <xacro:arg name="size_y" default="0.184"/>
+  <xacro:arg name="size_z" default="0.207"/>
   <xacro:arg name="ixx" default="0.0167266"/>
   <xacro:arg name="iyy" default="0.0189576"/>
   <xacro:arg name="izz" default="0.0190063"/>
@@ -111,7 +111,7 @@
   <xacro:arg name="collar_segments" default="24"/>
   <xacro:arg name="collar_radius_m" default="0.0725"/>
   <xacro:arg name="wall_thickness_m" default="0.009"/>
-  <xacro:arg name="standoff_m" default="0.08"/>
+  <xacro:arg name="standoff_m" default="0.1035"/>
 
   <!-- Bind args as numbers -->
   <xacro:property name="m"  value="${float('$(arg mass)')}"/>
