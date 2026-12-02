@@ -692,7 +692,7 @@ _REACH_CACHE = {}
 
 def check_robot1_reach(cfg, cmd, plan):
     """Portata cinematica del robot 1 sul goal e lungo il follow (hw/reach_check.py, stessa URDF/cinematica del planner).
-    NON e' una verifica completa: carico del mockup (0.4 kg), collisioni, dinamica e limiti di coppia non sono modellati.
+    NON e' una verifica completa: carico del mockup (mockup.mass_kg), collisioni, dinamica e limiti di coppia non sono modellati.
     Ritorna il dict di reach_check.analyse(), oppure None se non eseguibile (URDF assente / goal_pose mancante)."""
     try:
         import reach_check
@@ -716,6 +716,115 @@ def reach_summary(r):
         return "%s: IK del goal FALLITA (errore %.2e m)" % (REACH_LABEL, r["goal_err"][0])
     return ("%s: IK goal OK (margine %.1f deg), follow 0..%.0f deg: margine minimo %.1f deg, salto massimo tra passi %.2f deg"
             % (REACH_LABEL, float(min(r["goal_margins_deg"])), r["d_full_deg"], r["min_margin_full_deg"], r["max_jump_deg"]))
+
+
+# ---- coerenza delle costanti del satellite (fase, finestre, corsa di J7) ---------------------------------------------
+# Le costanti scene.collar_phase_offset_deg, scene.q7_phase.{offset_deg, sign} e robot2.q7_window_deg sono accoppiate:
+# con il supporto montato (real_replay/hw/apply_mount.py) cambiano insieme. satellite_node le usa cosi' come sono (nessun
+# controllo incrociato nel C++), quindi hw.py plan le verifica prima di ogni run.
+Q7_WINDOW_NAME = "(a) robot2.q7_window_deg = immagine di scene.psi_window_deg secondo scene.q7_phase"
+PHASE_INV_NAME = "(b) invariante q7_phase.offset_deg - collar_phase_offset_deg (cinematica della posa di riferimento)"
+SAT_END_NAME = "(c) fine corsa nominale del satellite non prima di theta_end del follow"
+SAT_OVERSHOOT_NAME = "(c) overshoot di J7 dopo il guard di finestra dentro i limiti (margine SafetyGuard)"
+WINDOW_TOL_DEG = 1e-6
+PHASE_INV_TOL_DEG = 0.01
+# Posa di riferimento della formula da q7 (satellite_phase.hpp: "valid with q1 = -90 deg, no yaw"): la posa validata
+# di hw_config.yaml (robot2.validated_q_deg), usata se la config non la contiene.
+PHASE_REF_Q_DEG = [-90.0, -35.456, 0.0, -93.701, 0.0, 58.246, -135.0]
+
+
+def q7_window_image(cfg):
+    """[lo, hi] in q7 dell'immagine di psi_window_deg: theta_q7 = offset + sign*q7 (satellite_phase.hpp phaseFromQ7)
+    -> q7 = (theta - offset) / sign."""
+    sc = cfg["scene"]
+    off, sg = float(sc["q7_phase"]["offset_deg"]), int(sc["q7_phase"]["sign"])
+    a, b = [(float(x) - off) / sg for x in sc["psi_window_deg"]]
+    return min(a, b), max(a, b)
+
+
+def q7_window_image_point(cfg, theta_deg):
+    """q7 [deg] con theta_q7 = theta (formula q7_phase; esatta solo nella posa di riferimento)."""
+    sc = cfg["scene"]
+    return (float(theta_deg) - float(sc["q7_phase"]["offset_deg"])) / int(sc["q7_phase"]["sign"])
+
+
+def check_q7_window(cfg):
+    lo, hi = q7_window_image(cfg)
+    w = [float(x) for x in cfg["robot2"]["q7_window_deg"]]
+    ok = abs(w[0] - lo) <= WINDOW_TOL_DEG and abs(w[1] - hi) <= WINDOW_TOL_DEG
+    return ok, ("q7_window_deg [%.3f, %.3f] deg, immagine di psi_window_deg %s con offset %.3f e sign %+d: [%.3f, %.3f] deg%s"
+                % (w[0], w[1], cfg["scene"]["psi_window_deg"], float(cfg["scene"]["q7_phase"]["offset_deg"]),
+                   int(cfg["scene"]["q7_phase"]["sign"]), lo, hi,
+                   "" if ok else " -> la finestra in q7 NON corrisponde alla finestra di fase (apply_mount.py la sposta di -sign*D)"))
+
+
+def check_phase_invariant(cfg):
+    """theta_flange = x_angle + collar e theta_q7 = offset + sign*q7 coincidono nella posa di riferimento solo se
+    offset - collar = x_angle(q_ref) - sign*q7_ref (x_angle nel frame 1, quindi include lo yaw della base 2): con
+    q1 = -90 deg, J3 = J5 = 0, flangia verso il basso e yaw 0, x_angle = -90 - q7, quindi -90. Un offset del collare
+    (apply_mount.py, D) sposta entrambe le costanti di D e lascia la differenza invariata."""
+    sc, r2 = cfg["scene"], cfg["robot2"]
+    q = np.array(r2.get("validated_q_deg", PHASE_REF_Q_DEG), dtype=float) * DEG
+    Rb, _ = base2(cfg)
+    R1 = Rb @ fk_flange(q)[:3, :3]
+    sg = int(sc["q7_phase"]["sign"])
+    kin = wrap_pi_deg(math.degrees(math.atan2(R1[1, 0], R1[0, 0])) - sg * math.degrees(q[6]))
+    got = wrap_pi_deg(float(sc["q7_phase"]["offset_deg"]) - float(sc["collar_phase_offset_deg"]))
+    err = abs(wrap_pi_deg(got - kin))
+    return err <= PHASE_INV_TOL_DEG, ("offset - collar = %.3f deg, dalla cinematica (posa di riferimento, yaw base %.3f deg) %.3f deg, "
+                                      "|diff| %.4f deg (tol %.2f)%s"
+                                      % (got, float(sc["base2_in_base1"]["yaw_deg"]), kin, err, PHASE_INV_TOL_DEG,
+                                         "" if err <= PHASE_INV_TOL_DEG else
+                                         " -> collar_phase_offset_deg e q7_phase.offset_deg NON spostati della stessa quantita'"))
+
+
+def safety_joint_margin_deg(cfg):
+    """safety.joint_limit_margin_rad della config real_replay del robot 2 (quella da cui satellite_node prende la safety)."""
+    rr = load_yaml(cfg_path(cfg, cfg["robot2"]["real_replay_config"]), "robot2.real_replay_config")
+    try:
+        return math.degrees(float(rr["safety"]["joint_limit_margin_rad"]))
+    except (KeyError, TypeError, ValueError):
+        raise HwError("robot2.real_replay_config: safety.joint_limit_margin_rad mancante")
+
+
+def satellite_travel(cfg, q7_0_deg):
+    """Corsa nominale di J7 come satellite_node makeParams/planTravelInWindow (satellite_node.cpp, satellite_phase.hpp):
+    sign = sgn(scene.omega) * q7_phase.sign; il profilo finisce a window_margin_deg dal bordo della finestra in q7.
+    Ritorna un dict (ok, why, q7_end, theta_end, overshoot, limiti)."""
+    sc, r2 = cfg["scene"], cfg["robot2"]
+    ctl = r2["control"]
+    w = float(sc["omega_deg_s"])
+    qsg = int(sc["q7_phase"]["sign"])
+    sign = (1 if w > 0 else -1) * qsg
+    lo, hi = [float(x) for x in r2["q7_window_deg"]]
+    m = float(r2["window_margin_deg"])
+    ilo, ihi = lo + m, hi - m
+    v = abs(w)
+    edge = hi if sign > 0 else lo
+    jm = safety_joint_margin_deg(cfg)
+    out = {"sign": sign, "inner": (ilo, ihi), "q7_0": q7_0_deg, "edge": edge,
+           # peggior q7 dopo uno scatto del guard di finestra al bordo (satellite_node makeParams)
+           "overshoot": edge + sign * (0.5 * v * float(ctl["stop_ramp_s"]) + math.degrees(float(ctl["max_track_err_rad"]))),
+           "j7_limits": (math.degrees(Q_MIN[6]) + jm, math.degrees(Q_MAX[6]) - jm)}
+    min_travel = 0.5 * v * (float(ctl["ramp_s"]) + float(ctl["stop_ramp_s"]))
+    if not (ilo < ihi):
+        out.update(ok=False, why="finestra in q7 con margine vuota")
+        return out
+    if not (ilo <= q7_0_deg <= ihi):
+        out.update(ok=False, why="q7_0 %.3f deg fuori dalla finestra in q7 con margine [%.3f, %.3f] deg" % (q7_0_deg, ilo, ihi))
+        return out
+    travel = (ihi - q7_0_deg) if sign > 0 else (q7_0_deg - ilo)
+    mt = float(ctl.get("max_travel_deg", 0.0))
+    if mt > 0.0 and mt < travel:
+        travel = mt
+    out["travel"] = travel
+    out["q7_end"] = q7_0_deg + sign * travel
+    out["theta_end"] = wrap_branch(float(sc["q7_phase"]["offset_deg"]) + qsg * out["q7_end"])
+    if not (travel >= min_travel and travel > 0.0):
+        out.update(ok=False, why="corsa disponibile %.3f deg < minimo %.3f deg (le due rampe)" % (travel, min_travel))
+        return out
+    out.update(ok=True, why="")
+    return out
 
 
 def plan_feasibility(cfg, cmd, weights_path, theta0_deg=None):
@@ -762,12 +871,17 @@ def plan_feasibility(cfg, cmd, weights_path, theta0_deg=None):
     if theta0_deg is None:
         q2, src = robot2_start_q(cfg)
         theta0 = sat_geom(cfg, q2)["theta"]
+        q7_0, q7_src = math.degrees(q2[6]), "q7 della partenza"
         if phase_source(cfg) == "q7":
             src += ", phase_source q7"
     else:
         theta0, src = float(theta0_deg), "argomento"
+        q7_0, q7_src = q7_window_image_point(cfg, theta0), "q7 da theta0 con la formula q7_phase (approssimato)"
     info.update(theta0=theta0, theta0_src=src, window=(lo, hi), margin=m)
-    add("C: theta0 dentro la finestra con margine", lo + m <= theta0 <= hi - m, "theta0 %.3f deg (%s), ammesso [%.1f, %.1f]" % (theta0, src, lo + m, hi - m))
+    c_ok = lo + m <= theta0 <= hi - m
+    add("C: theta0 dentro la finestra con margine", c_ok, "theta0 %.3f deg (%s), ammesso [%.1f, %.1f]" % (theta0, src, lo + m, hi - m))
+    add(Q7_WINDOW_NAME, *check_q7_window(cfg))
+    add(PHASE_INV_NAME, *check_phase_invariant(cfg))
     if w_cmd == 0.0:
         return all(c[1] for c in checks if c[3]), checks, info
 
@@ -800,8 +914,27 @@ def plan_feasibility(cfg, cmd, weights_path, theta0_deg=None):
     T_after = float(tm["T_close_max_s"]) + float(tm["T_follow_s"]) + float(tm["T_ramp_s"])
     theta_end = theta_star + w_cmd * T_after
     info["theta_end"] = theta_end
-    add("D: theta_end = theta* + omega*(T_close_max+T_follow+T_ramp) dentro la finestra con margine", lo + m <= theta_end <= hi - m,
+    d_ok = lo + m <= theta_end <= hi - m
+    add("D: theta_end = theta* + omega*(T_close_max+T_follow+T_ramp) dentro la finestra con margine", d_ok,
         "theta_end %.3f deg, ammesso [%.1f, %.1f]" % (theta_end, lo + m, hi - m))
+    tr = satellite_travel(cfg, q7_0)
+    info["satellite_travel"] = tr
+    # (c) fine corsa: valutato solo se C e D passano (altrimenti il guasto e' gia' segnalato da C o D: theta0 o theta_end fuori
+    # dalla finestra di fase). E' il caso di una finestra in q7 non coerente con quella di fase (supporto montato a meta').
+    if not (c_ok and d_ok):
+        pass
+    elif not tr["ok"]:
+        add(SAT_END_NAME, False, "corsa di J7 rifiutata come in satellite_node: %s (%s)" % (tr["why"], q7_src))
+    else:
+        add(SAT_END_NAME, s * (tr["theta_end"] - theta_end) >= -1e-9,
+            "q7_0 %.3f deg (%s) -> q7_end %.3f deg: theta a fine corsa %.3f deg, theta_end del follow %.3f deg%s"
+            % (q7_0, q7_src, tr["q7_end"], tr["theta_end"], theta_end,
+               "" if s * (tr["theta_end"] - theta_end) >= -1e-9 else
+               " -> il satellite si ferma PRIMA della fine del follow (finestra in q7 non coerente con la fase?)"))
+    jlo, jhi = tr["j7_limits"]
+    add(SAT_OVERSHOOT_NAME, jlo <= tr["overshoot"] <= jhi,
+        "bordo della finestra in q7 %.3f deg + rampa di stop + errore di inseguimento -> q7 %.3f deg, ammesso [%.3f, %.3f] deg"
+        % (tr["edge"], tr["overshoot"], jlo, jhi))
     t_trig = (theta_trig - theta0) / w_cmd
     info["t_trigger_s"] = t_trig
     # timeout come real_replay --mode task: tempo dall'invio di START (rampa smoothstep: + ramp_s/2) + margine
@@ -837,7 +970,8 @@ def cmd_plan(args, cfg):
         print("  [%s] %s: %s" % ("PASS" if good else ("FAIL" if blocking else "WARN"), name, detail))
     if info.get("robot1_reach") is None:
         print("  %s" % reach_summary(None))
-    print("  (carico del mockup 0.4 kg, collisioni e dinamica NON modellati: la portata completa NON e' verificata)")
+    print("  (carico del mockup %g kg, collisioni e dinamica NON modellati: la portata completa NON e' verificata)"
+          % float(cfg["mockup"]["mass_kg"]))
     print("ESITO: %s" % ("FATTIBILE" if ok else "NON FATTIBILE"))
     return 0 if ok else 1
 

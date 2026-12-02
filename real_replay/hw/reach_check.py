@@ -9,7 +9,7 @@ IPOTESI (dichiarate):
     scene.axis_tilt_deg (verticale: R = Rz);
   - il follow dura omega*(T_close_max + T_follow + T_ramp) (da hw_config.yaml, sezione timing);
   - IK: damped least squares con pull verso il seed nello spazio nullo, clamp ai limiti URDF, seed = soluzione precedente.
-NON modellati: carico del mockup (0.4 kg), collisioni (mano/mockup/robot 2/ambiente), dinamica, limiti di velocita'/coppia,
+NON modellati: carico del mockup (mockup.mass_kg della config), collisioni (mano/mockup/robot 2/ambiente), dinamica, limiti di velocita'/coppia,
 soft-limit del controllore, errore di tracking. Quindi NON e' una verifica completa della portata del robot reale.
 
 Uso:  python3 hw/reach_check.py [--grasp-command F] [--config F] [--urdf F] [--step-deg 0.5] [--print-step-deg 2]
@@ -228,7 +228,8 @@ def main(argv=None):
     print("margine < 10 deg a d = %s, < 5 deg a d = %s" % (r["below10_full"], r["below5_full"]))
     print("salto massimo tra passi: %.2f deg (limite %.1f) -> ramo %s" % (r["max_jump_deg"], JUMP_DEG, "coerente" if r["branch_ok"] else "SALTO"))
     ok = r["all_ik_ok"] and r["branch_ok"] and r["min_margin_full_deg"] >= a.min_margin_deg
-    print("ESITO: %s (solo cinematica; carico mockup 0.4 kg e collisioni NON modellati)" % ("IK RAGGIUNGIBILE" if ok else "NON RAGGIUNGIBILE / MARGINE INSUFFICIENTE"))
+    print("ESITO: %s (solo cinematica; carico mockup %g kg e collisioni NON modellati)"
+          % ("IK RAGGIUNGIBILE" if ok else "NON RAGGIUNGIBILE / MARGINE INSUFFICIENTE", float(cfg["mockup"]["mass_kg"])))
     return 0 if ok else 1
 
 

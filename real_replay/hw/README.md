@@ -75,6 +75,9 @@ Controlli bloccanti (le lettere A–E sono le stesse di `real_replay --mode task
 8. **C**: θ0 dentro la finestra con margine. In `plan` θ0 = θ dalla FK della posa di partenza del robot 2 (`robot2.start`: q fisso o IK); in `real_replay --mode task` θ0 è la fase **misurata** del satellite in WAIT_START.
 9. **D**: `θ_end = θ* + ω·(T_close_max + T_follow + T_ramp)` dentro la finestra con margine.
 10. **E** (solo avviso): |ω| in `plan.omega_domain_deg_s` = {2, 3}°/s.
+11. **(a)** `robot2.q7_window_deg` = immagine di `scene.psi_window_deg` secondo `θ_q7 = q7_phase.offset_deg + sign·q7` (tolleranza 1e-6°).
+12. **(b)** `q7_phase.offset_deg − collar_phase_offset_deg` = `x_angle(q_ref) − sign·q7_ref` nella posa di riferimento (`robot2.validated_q_deg`, frame 1, yaw della base 2 incluso): −90° con yaw 0 (tolleranza 0.01°). Fallisce se l'offset del collare è stato spostato su una sola delle due costanti.
+13. **(c)** corsa di J7 come `satellite_node` (`planTravelInWindow`): la fase a fine corsa nominale non arriva prima di `θ_end` del follow (valutato solo se C e D passano), e il peggior q7 dopo uno scatto del guard di finestra resta nei limiti di J7 meno `safety.joint_limit_margin_rad` della config del robot 2.
 
 Stampa anche:
 - l'intervallo ammesso di θ0 (finestra con margine ∩ A ∩ B);
@@ -350,3 +353,21 @@ Il carico è impostato **prima** del run (`setLoad` non è possibile durante il 
 - `hw.py plan` esegue `reach_check.py` come check bloccante "verifica cinematica (senza carico/collisioni)": IK del goal e del follow, margine ≥ `plan.reach_min_margin_deg`, nessun salto di ramo. **Non** è una portata verificata: carico, collisioni e dinamica non sono modellati.
 - `real_replay --mode task --preflight-only`: solo lettura (nessun `control()`, nessun `setEE/setLoad`, nessun comando al satellite); controlla preflight, pinza raggiungibile e omologata, e le verifiche statiche del comando.
 - Target CMake: `gripper_test`, `gripper_grasp_test`, `friction_id`.
+
+## Montaggio del supporto (2/12/2026)
+
+Sul robot 2 c'è un supporto tra flangia e satellite: +S lungo z flangia (oggi 0.019 m, il centro si allontana dalla flangia) e il collare in ritardo di D attorno all'asse (θ_vero = θ_modello + D, oggi D = +45°, con ω < 0). Il segno e il valore di D, S e della massa vanno confermati dalla misura fisica. Il centro nel mondo (`scene.center_m`), l'asse e i grasp command di campagna NON cambiano: compensa il robot 2.
+
+Percorso senza C++: `hw/apply_mount.py` riscrive solo i valori di `flange_to_center_m` = 0.1035 + S, `collar_phase_offset_deg` = −45 + D, `q7_phase.offset_deg` = −135 + D, `q7_window_deg` = [−135 + D, 45 + D] (base = 85b47dc, idempotente; richiede `q7_phase.sign` = −1). `satellite_node` e `real_replay` leggono queste chiavi così come sono (anche il binario della campagna, 7bb82e2). Con D = +45: q7_0 = −90 − θ0 su S-nom/S-omega (S-c +2.19°, S-inc −0.15°), finestra in q7 [−90, 90], overshoot dopo il guard 94.86° (95.86° con 3°/s) contro i limiti ±160.27°.
+
+Al lab, dopo la misura (dalla cartella `real_replay/hw`; elencare con `--files` anche i config locali non tracciati):
+
+```bash
+python3 apply_mount.py --delta-deg D --spacer-m S --dry-run --files <config locali>   # mostra il diff, non scrive
+python3 apply_mount.py --delta-deg D --spacer-m S --files <config locali>             # scrive; --check verifica dopo
+for c in hw_config_s*_th0m*.yaml; do python3 hw.py --config $c plan --grasp-command <comando di c> --weights <pesi veri>; done   # (a)(b)(c) devono essere PASS
+```
+
+Massa/baricentro: `--mass-kg M --com-z-m Z` scrivono `mockup.mass_kg` e la z di `mockup.com_m` (massa TOTALE del carico, supporto compreso; z nel frame flangia); richiedono `--no-tracked --files` perché mockup e nomock hanno masse diverse. `mockup.com_m` non segue S da solo (oggi 0.1035). Il commento "+ 0.1035 m" accanto a `flange_to_center_m` non viene aggiornato dal tool (solo il valore).
+
+Rinviato a DOPO la campagna (percorso C++): chiavi generiche `scene.mount.{spacer_m, collar_offset_deg}` risolte nel loader (`hw_config.cpp`, `hw.py load_config`), resolver del payload (`robot2.payload`: massa totale, baricentro), controlli (a)(b)(c) anche nel C++ (loader o `makeParams` di `satellite_node`; coerenza nel `validateCommand` del task layer). Da rivalidare allora: ctest completo, preflight e dry-run di `satellite_node` (CSV contro 7bb82e2/85b47dc esclusa `cb_us`), `hw.py run --dry-run` (test_task_e2e), una run reale per scenario, perché cambia il binario validato della campagna.

@@ -265,6 +265,187 @@ class PhaseSourceTest(unittest.TestCase):
         shutil.rmtree(d)
 
 
+import apply_mount  # noqa: E402
+import glob  # noqa: E402
+import subprocess  # noqa: E402
+
+# pesi veri della campagna (sha256 50326451...): opzionali, i test che li usano vengono saltati se assenti
+REAL_WEIGHTS = os.environ.get("HW_REAL_WEIGHTS",
+                              os.path.join(HW_DIR, "..", "..", "runs", "20261124T165020_prodmp", "weights.yaml"))
+
+
+def hw_configs():
+    return sorted(glob.glob(os.path.join(HW_DIR, "hw_config*.yaml")))
+
+
+def read(path):
+    with open(path, newline="") as f:
+        return f.read()
+
+
+class ApplyMountTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp)
+
+    def test_zero_lascia_i_file_invariati(self):
+        files = hw_configs()
+        self.assertGreaterEqual(len(files), 37)
+        for f in files:
+            t = read(f)
+            self.assertEqual(apply_mount.transform(t, f, 0.0, 0.0), t, f)
+
+    def test_zero_byte_identico_a_85b47dc(self):
+        r = subprocess.run(["git", "-C", HW_DIR, "ls-tree", "--name-only", "85b47dc", "--", "."], capture_output=True, text=True)
+        if r.returncode != 0 or not r.stdout.strip():
+            self.skipTest("git o commit 85b47dc non disponibili")
+        names = [n for n in r.stdout.split() if os.path.basename(n).startswith("hw_config") and n.endswith(".yaml")]
+        self.assertEqual(len(names), 37)
+        for n in names:
+            old = subprocess.run(["git", "-C", HW_DIR, "show", "85b47dc:real_replay/hw/" + os.path.basename(n)],
+                                 capture_output=True, text=True, check=True).stdout
+            mounted = apply_mount.transform(old, n, 45.0, 0.019)
+            self.assertEqual(apply_mount.transform(mounted, n, 0.0, 0.0), old, n)  # anche dopo un montaggio: ritorno esatto
+            self.assertEqual(apply_mount.transform(old, n, 0.0, 0.0), old, n)
+
+    def test_idempotente(self):
+        for f in hw_configs():
+            once = apply_mount.transform(read(f), f, 45.0, 0.019)
+            self.assertEqual(apply_mount.transform(once, f, 45.0, 0.019), once, f)
+            self.assertEqual(apply_mount.transform(apply_mount.transform(once, f, -45.0, 0.0), f, 45.0, 0.019), once, f)
+
+    def test_valori_scritti(self):
+        f = os.path.join(HW_DIR, "hw_config_snom_mockup_th0m10.yaml")
+        c = yaml.safe_load(apply_mount.transform(read(f), f, 45.0, 0.019, mass_kg=0.55, com_z_m=0.13))
+        self.assertEqual(c["scene"]["flange_to_center_m"], 0.1225)
+        self.assertEqual(c["scene"]["collar_phase_offset_deg"], 0.0)
+        self.assertEqual(c["scene"]["q7_phase"], {"offset_deg": -90.0, "sign": -1})
+        self.assertEqual(c["robot2"]["q7_window_deg"], [-90.0, 90.0])
+        self.assertEqual(c["mockup"]["mass_kg"], 0.55)
+        self.assertEqual(c["mockup"]["com_m"], [0.0, 0.0, 0.13])
+        self.assertEqual(c["robot2"]["tol"]["center_m"], 0.005)  # l'altra chiave center_m non e' toccata
+
+    def test_rifiuti(self):
+        t = read(CONFIG)
+        with self.assertRaises(apply_mount.MountError):  # sign != -1
+            apply_mount.transform(t.replace("sign: -1}", "sign: 1}"), "x", 45.0, 0.0)
+        with self.assertRaises(apply_mount.MountError):  # chiave mancante
+            apply_mount.transform(t.replace("  collar_phase_offset_deg:", "  #collar_phase_offset_deg:"), "x", 0.0, 0.0)
+        with self.assertRaises(apply_mount.MountError):  # chiave duplicata
+            apply_mount.transform(t.replace("  omega_deg_s:", "  flange_to_center_m: 0.1\n  omega_deg_s:"), "x", 0.0, 0.0)
+
+    def test_cli_check_dry_run_e_scrittura(self):
+        p = os.path.join(self.tmp, "hw_config_x.yaml")
+        shutil.copy(CONFIG, p)
+        base = ["--no-tracked", "--files", p]
+        self.assertEqual(apply_mount.main(["--delta-deg", "0", "--spacer-m", "0", "--check"] + base), 0)
+        self.assertEqual(apply_mount.main(["--delta-deg", "45", "--spacer-m", "0.019", "--check"] + base), 1)
+        self.assertEqual(apply_mount.main(["--delta-deg", "45", "--spacer-m", "0.019", "--dry-run"] + base), 0)
+        self.assertEqual(read(p), read(CONFIG))  # dry-run: niente scritto
+        self.assertEqual(apply_mount.main(["--delta-deg", "45", "--spacer-m", "0.019"] + base), 0)
+        self.assertEqual(apply_mount.main(["--delta-deg", "45", "--spacer-m", "0.019", "--check"] + base), 0)
+        self.assertEqual(apply_mount.main(["--delta-deg", "0", "--spacer-m", "0"] + base), 0)
+        self.assertEqual(read(p), read(CONFIG))
+        # massa senza elenco esplicito: rifiutata (mockup e nomock hanno masse diverse)
+        self.assertEqual(apply_mount.main(["--delta-deg", "0", "--spacer-m", "0", "--mass-kg", "0.5", "--files", p, "--check"]), 2)
+
+
+class MountPlanTest(unittest.TestCase):
+    """Config montate (apply_mount) caricate da un file temporaneo, con _dir = hw/ per i percorsi relativi."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp)
+
+    def mounted(self, name, delta, spacer, shift_window=True):
+        src = os.path.join(HW_DIR, name)
+        t = apply_mount.transform(read(src), src, delta, spacer)
+        if not shift_window:  # caso m45_nowin: finestra in q7 lasciata a quella di 85b47dc
+            t = "".join(ln if not ln.lstrip().startswith("q7_window_deg:") else
+                        ln.replace(ln.split(":", 1)[1].split("#")[0].strip(), "[-135.0, 45.0]") for ln in t.splitlines(True))
+        p = os.path.join(self.tmp, name)
+        with open(p, "w") as f:
+            f.write(t)
+        cfg = hw.load_config(p)
+        cfg["_dir"] = HW_DIR
+        return cfg
+
+    def nominal_plan(self, cfg, theta_star=None):
+        with open(CMD) as f:
+            cmd = yaml.safe_load(f)
+        if theta_star is not None:
+            cmd["theta_star_deg"] = theta_star
+        cmd["k"], cmd["goal_pose"] = planner_goal(cmd)
+        return hw.plan_feasibility(cfg, cmd, WEIGHTS)
+
+    def test_q7_0_snom_montato(self):
+        cfg = self.mounted("hw_config_snom_nomock_th0m10.yaml", 45.0, 0.019)
+        off, sg = cfg["scene"]["q7_phase"]["offset_deg"], cfg["scene"]["q7_phase"]["sign"]
+        for th0 in (-10.0, -20.0, -30.0, -40.0, -50.0):
+            r = hw.compute_ik(cfg, th0)
+            self.assertTrue(r["ok"], th0)
+            self.assertAlmostEqual(r["q"][6] / hw.DEG, (th0 - off) / sg, places=3)  # dalla formula della config
+            self.assertAlmostEqual(r["q"][6] / hw.DEG, -90.0 - th0, places=3)
+            g = hw.sat_geom(cfg, r["q"])
+            self.assertAlmostEqual(g["theta"], th0, places=4)
+            self.assertLess(np.linalg.norm(g["center"] - np.array(cfg["scene"]["center_m"])), 1e-6)
+            # la flangia sale di 0.019 m lungo l'asse rispetto alla scena senza supporto
+            r0 = hw.compute_ik(hw.load_config(os.path.join(HW_DIR, "hw_config_snom_nomock_th0m10.yaml")), th0)
+            dz = hw.sat_geom(cfg, r["q"])["flange1"] - hw.sat_geom(hw.load_config(os.path.join(HW_DIR, "hw_config_snom_nomock_th0m10.yaml")), r0["q"])["flange1"]
+            self.assertLess(np.linalg.norm(dz - np.array([0.0, 0.0, 0.019])), 1e-6)
+
+    def test_finestra_spostata_accettata(self):
+        ok, checks, info = self.nominal_plan(self.mounted("hw_config.yaml", 45.0, 0.019), theta_star=-122.0)
+        self.assertTrue(ok, failed(checks))
+        names = {n: good for n, good, _d, _b in checks}
+        for n in (hw.Q7_WINDOW_NAME, hw.PHASE_INV_NAME, hw.SAT_END_NAME, hw.SAT_OVERSHOOT_NAME):
+            self.assertTrue(names[n], n)
+        self.assertAlmostEqual(info["satellite_travel"]["q7_end"], 85.0, places=6)
+        self.assertAlmostEqual(info["satellite_travel"]["overshoot"], 90.0 + 2.0 + math.degrees(0.05), places=6)
+
+    def test_m45_nowin_rifiutata(self):
+        # theta* -122 come i comandi di campagna: theta_end del follow -148, il satellite (finestra non spostata) si ferma a -130
+        ok, checks, info = self.nominal_plan(self.mounted("hw_config.yaml", 45.0, 0.019, shift_window=False), theta_star=-122.0)
+        self.assertFalse(ok)
+        self.assertAlmostEqual(info["theta_end"], -148.0, places=6)
+        self.assertEqual(failed(checks), sorted([hw.Q7_WINDOW_NAME, hw.SAT_END_NAME]))
+        self.assertAlmostEqual(info["satellite_travel"]["theta_end"], -130.0, places=6)
+
+    def test_offset_spostato_solo_su_una_costante_rifiutato(self):
+        cfg = self.mounted("hw_config.yaml", 45.0, 0.019)
+        cfg["scene"]["collar_phase_offset_deg"] = -45.0
+        self.assertFalse(hw.check_phase_invariant(cfg)[0])
+        ok, checks, _ = self.nominal_plan(cfg)
+        self.assertIn(hw.PHASE_INV_NAME, failed(checks))
+
+    def test_delta_meno45_rifiutato_a_theta0_m10_m20(self):
+        for name, ok_expected in (("hw_config_snom_nomock_th0m10.yaml", False), ("hw_config_snom_nomock_th0m20.yaml", False),
+                                  ("hw_config_snom_nomock_th0m30.yaml", True)):
+            cfg = self.mounted(name, -45.0, 0.019)
+            r = hw.compute_ik(cfg)
+            self.assertEqual(r["ok"], ok_expected, name)
+            if not ok_expected:
+                self.assertEqual(int(np.argmin(r["margins_deg"])), 6, name)  # J7 al limite
+                self.assertLess(r["margins_deg"][6], cfg["robot2"]["ik_limit_margin_deg"])
+                with self.assertRaises(hw.HwError):
+                    self.nominal_plan(cfg)
+
+    @unittest.skipUnless(os.path.exists(REAL_WEIGHTS), "pesi veri assenti (HW_REAL_WEIGHTS)")
+    def test_campagna_montata_pesi_veri(self):
+        for scen, w, t in (("snom", 2, 10), ("somega", 3, 30), ("sc", 2, 50), ("sinc", 2, 10)):
+            cfg = self.mounted("hw_config_%s_nomock_th0m%d.yaml" % (scen, t), 45.0, 0.019)
+            rel = ("sinc/grasp_cmd_sinc_w2_th0m10.yaml" if scen == "sinc" else
+                   "campagna_scenari/grasp_cmd_%s_w%d_th0m%d.yaml" % (scen, w, t))
+            with open(os.path.join(HW_DIR, "examples", rel)) as f:
+                cmd = yaml.safe_load(f)
+            ok, checks, _ = hw.plan_feasibility(cfg, cmd, REAL_WEIGHTS)
+            self.assertTrue(ok, "%s %d: %s" % (scen, t, failed(checks)))
+
+
 class ProtocolTest(unittest.TestCase):
     def test_roundtrip_state(self):
         import struct
