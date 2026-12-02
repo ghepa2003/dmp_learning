@@ -2,7 +2,8 @@
 """Genera il GraspCommand per l'hardware con grasp_planner_node (senza Gazebo) e lo scrive in YAML "grasp_command_v2".
 
 Gira nel container "franka" (ROS2 Humble, source /tmp/pl_install/setup.bash). Il nodo parte con use_sim_time; questo script
-pubblica /clock e 2 campioni di odometria sintetici del satellite, riceve /grasp_command (reliable + transient_local),
+pubblica /clock e 2 campioni di odometria sintetici del satellite
+(centro, asse e q_ref letti da --params; theta0 = rotazione attorno all'asse), riceve /grasp_command (reliable + transient_local),
 spegne il nodo e scrive il YAML. Le funzioni di conversione NON importano ROS (testate in tools/test_make_hw_grasp_command.py).
 
 Uso:  python3 tools/make_hw_grasp_command.py --theta0-deg -10 --omega-deg-s -2 --out real_replay/hw/examples/x.yaml
@@ -21,7 +22,6 @@ WS = Path(__file__).resolve().parent.parent
 DEFAULT_PARAMS = WS / "config/grasp_planner_hardware_j1p90.yaml"
 DEFAULT_WEIGHTS_DIR = Path("/root/thesis_ws/runs/20261124T165020_prodmp")
 EXPECTED_SHA = "50326451fe00f8ee8264d54105e9a79268d322f3def62215a6b655876c37ba4a"
-CENTER = (0.0, 0.72, 0.70)
 STATUS_NAMES = {0: "UNSET", 1: "SELECTED", 2: "NO_FEASIBLE_CANDIDATE", 3: "POSTHOC_FAILED"}
 Q_START_REF_WXYZ = (0.494585, -0.505353, -0.505353, -0.494593)   # FK(Q_MEAS) attesa, tol 1e-3
 Q_MEAS = [1.570787, -0.786572, 0.000002, -2.378914, -0.000006, 3.141609, 0.785398]
@@ -37,6 +37,36 @@ def quat_xyzw_to_wxyz(q):
 def quat_wxyz_to_xyzw(q):
     w, x, y, z = q
     return [x, y, z, w]
+
+
+def read_scene(params_path):
+    """(centro, asse unitario, q_ref xyzw unitario) del satellite dai parametri del planner (sezione /**)."""
+    import yaml
+    p = yaml.safe_load(Path(params_path).read_text())["/**"]["ros__parameters"]
+
+    def vec(key, n):
+        v = [float(x) for x in p[key]]
+        if len(v) != n or not all(math.isfinite(x) for x in v):
+            raise ValueError("%s: attesi %d numeri finiti" % (key, n))
+        return v
+
+    def unit(v, key):
+        m = math.sqrt(sum(x * x for x in v))
+        if not m > 1e-9:
+            raise ValueError("%s: norma nulla" % key)
+        return [x / m for x in v]
+
+    return (vec("satellite_rotation_center", 3), unit(vec("satellite_rotation_axis", 3), "satellite_rotation_axis"),
+            unit(vec("satellite_q_ref", 4), "satellite_q_ref"))
+
+
+def satellite_quat_xyzw(axis, q_ref_xyzw, theta_rad):
+    """Orientazione del satellite alla fase theta: Rot(asse, theta) * q_ref (quaternioni x, y, z, w)."""
+    s, w1 = math.sin(theta_rad / 2.0), math.cos(theta_rad / 2.0)
+    x1, y1, z1 = axis[0] * s, axis[1] * s, axis[2] * s
+    x2, y2, z2, w2 = q_ref_xyzw
+    return (w1 * x2 + x1 * w2 + y1 * z2 - z1 * y2, w1 * y2 - x1 * z2 + y1 * w2 + z1 * x2,
+            w1 * z2 + x1 * y2 - y1 * x2 + z1 * w2, w1 * w2 - x1 * x2 - y1 * y2 - z1 * z2)
 
 
 def status_name(code):
@@ -156,6 +186,7 @@ def run_planner(a):
     from satellite_grasp_msgs.msg import GraspCommand
 
     omega = math.radians(a.omega_deg_s)
+    center, axis, q_ref = read_scene(a.params)
     params = [("use_sim_time", "true"), ("satellite_rotation_angular_velocity_deg_s", repr(a.omega_deg_s)),
               ("demo_params_path", str(a.weights_dir / "weights_demo_params.yaml"))]
     cmd = ["ros2", "run", "satellite_grasp_planner", "grasp_planner_node", "--ros-args", "--params-file", str(a.params)]
@@ -178,9 +209,10 @@ def run_planner(a):
         m = Odometry()
         m.header.stamp.sec, m.header.stamp.nanosec = int(t), int(round((t - int(t)) * 1e9))
         m.header.frame_id = "world"; m.child_frame_id = "satellite"
-        m.pose.pose.position.x, m.pose.pose.position.y, m.pose.pose.position.z = CENTER
-        m.pose.pose.orientation.z, m.pose.pose.orientation.w = math.sin(th / 2), math.cos(th / 2)
-        m.twist.twist.angular.z = omega
+        o, tw = m.pose.pose.orientation, m.twist.twist.angular
+        m.pose.pose.position.x, m.pose.pose.position.y, m.pose.pose.position.z = center
+        o.x, o.y, o.z, o.w = satellite_quat_xyzw(axis, q_ref, th)
+        tw.x, tw.y, tw.z = (omega * c for c in axis)
         return m
 
     def tick(t):

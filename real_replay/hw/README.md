@@ -23,6 +23,8 @@ Nessun ROS. Tutto gira nel container `franka` (`/root/thesis_ws/real_replay`).
 - Centro del satellite: `c = p_flangia + flange_to_center_m · z_flangia`.
 - Asse pubblicato: `axis = −z_flangia` (verso l'alto). ω > 0 = antiorario visto dall'alto, ω < 0 = orario.
 - `scene.axis_tilt_deg = [a, b]` dà `axis_up = Ry(b)·Rx(a)·[0,0,1]` nel frame 1.
+- `scene.phase_source: flange | q7` (opzionale, default `flange`): quale fase pubblica `satellite_node` (theta, omega_meas, guardia di finestra, theta0). Con asse inclinato `theta_flange` non è la rotazione attorno all'asse (errore fino a α²/4 rad). Con `q7` il preflight richiede `|theta_q7 − rotazione attorno all'asse a q0| ≤ 0.1°`, e VALIDATE rifiuta un satellite il cui bit non coincide con la config.
+- `hw.py plan` verifica che il goal del comando corrisponda a `scene.center_m` e all'asse (modello del planner, tolleranze 2 mm e 0.5°; parametri opzionali `plan.command_scene_check`).
 - Fase: `θ = atan2(x_y, x_x) + collar_phase_offset_deg`, con x = asse x della flangia nel frame 1.
 - Formula da q7: `θ_q7 = q7_phase.offset_deg + q7_phase.sign · q7`, nominale `−135 − q7`.
   - Con la FK DH, q1 = −90° e yaw 0, le due formule coincidono (scarto 0.000°) su tutta la finestra.
@@ -216,7 +218,7 @@ La versione 2 ha aggiunto il campo `flags` all'offset 116 (prima `reserved`). La
 | 64 | 3×f64 | centro, frame 1 |
 | 88 | 3×f64 | asse (verso l'alto), frame 1 |
 | 112 | u32 | faults (bit, latched) |
-| 116 | u32 | flags (bit del solo campione, non latched): bit 0 `omega_valid` |
+| 116 | u32 | flags (non latched): bit 0 `omega_valid` (del solo campione); bit 1 `phase_q7` (theta e omega_meas da q7, in ogni datagramma) |
 
 Bit di `faults`:
 - 0 window

@@ -56,6 +56,10 @@ enum FlagBits : std::uint32_t {
   /// False in WAIT_START, during the start ramp, the nominal stop ramp, STOPPING, HOLD, DONE.
   /// Consumers must not use omega_meas for any decision while this bit is false.
   kFlagOmegaValid = 1u << 0,
+  /// `theta` and `omega_meas` come from q7 (scene.phase_source: q7); clear = from the flange. Configuration, not a
+  /// per-sample status: set in EVERY datagram, DONE included. The task layer refuses a satellite whose bit differs from
+  /// its own scene.phase_source (a node that predates the key never sets it).
+  kFlagPhaseQ7 = 1u << 1,
 };
 
 #pragma pack(push, 1)
@@ -66,7 +70,7 @@ struct StatePacket {
   std::uint32_t seq = 0;            ///< incremented by the publisher for every datagram
   std::uint32_t state = 0;          ///< SatState
   std::uint64_t t_mono_ns = 0;      ///< CLOCK_MONOTONIC of the control cycle the sample comes from
-  double theta = 0.0;               ///< phase from the flange, branch [-270, 90) deg [rad]
+  double theta = 0.0;               ///< phase from scene.phase_source (flange, or q7 if kFlagPhaseQ7), branch [-270, 90) deg [rad]
   double omega_meas = 0.0;          ///< LS slope of theta over omega_window_s [rad/s]; NaN while the window is incomplete
   double theta_q7 = 0.0;            ///< phase from q7 [rad]
   double q7 = 0.0;                  ///< [rad]

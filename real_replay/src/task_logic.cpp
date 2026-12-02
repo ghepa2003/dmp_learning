@@ -163,6 +163,11 @@ HwTaskConfig loadHwTaskConfig(const std::string& path) {
     const YAML::Node pw = req(sc, "psi_window_deg", "scene");
     p.psi_lo = pw[0].as<double>() * kDeg;
     p.psi_hi = pw[1].as<double>() * kDeg;
+    if (sc["phase_source"]) {
+      const std::string src = sc["phase_source"].as<std::string>();
+      if (src != "flange" && src != "q7") throw std::runtime_error("scene.phase_source must be 'flange' or 'q7'");
+      p.phase_q7 = src == "q7";
+    }
     if (r["robot1"] && r["robot1"].IsMap() && r["robot1"]["ip"]) c.robot1_ip = r["robot1"]["ip"].as<std::string>();
     const YAML::Node r2 = req(r, "robot2", "");
     p.window_margin = num(r2, "window_margin_deg", "robot2") * kDeg;
@@ -350,6 +355,8 @@ std::vector<Check> validateCommand(const GraspCommand& c, const TaskParams& p, c
   add("trajectory.stop_at_fraction == 1 (approach ends at the goal)", x.stop_at_fraction == 1.0, f("%.3f", x.stop_at_fraction));
   add("joint limits along the goal trajectory (with margin)", x.path_checked && x.path_ok,
       x.path_checked ? x.path_detail : "not checked");
+  add("satellite phase source (datagram flag) == scene.phase_source", x.sat_phase_q7 == p.phase_q7,
+      std::string("satellite ") + (x.sat_phase_q7 ? "q7" : "flange") + ", config " + (p.phase_q7 ? "q7" : "flange"));
   return out;
 }
 

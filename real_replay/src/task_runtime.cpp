@@ -453,6 +453,7 @@ void TaskRuntime::runValidation(const MachineInputs& in) {
   x.path_ok = sv_.path_ok;
   x.path_detail = sv_.path_detail;
   x.stop_at_fraction = sv_.stop_at_fraction;
+  x.sat_phase_q7 = (in.sat.flags & sat::kFlagPhaseQ7) != 0;
   const std::vector<Check> checks = validateCommand(m_.command(), hw_.p, x);
   const Feasibility fe = feasibility(m_.command(), hw_.p, sv_.tau, in.sat.theta);
   std::printf("[task] VALIDATE: theta0 (satellite) %.3f deg, theta_trig %.4f deg, T_c %.4f s, admitted theta0 [%.3f, %.3f] deg, "

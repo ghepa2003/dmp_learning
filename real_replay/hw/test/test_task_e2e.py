@@ -26,7 +26,11 @@ import sys
 import tempfile
 import time
 
+import numpy as np
 import yaml
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import reach_check  # noqa: E402
 
 HW_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HW_PY = os.path.join(HW_DIR, "hw.py")
@@ -70,10 +74,16 @@ def make_command(weights, tmp, theta_star, omega, name, start_offset=(0.0, 0.0, 
         sha = hashlib.sha256(f.read()).hexdigest()
     sp = [0.000002 + start_offset[0], 0.432494 + start_offset[1], 0.772246 + start_offset[2]]  # TCP di Q_MEAS
     q = [0.494585, -0.505353, -0.505353, -0.494593]
-    gp = [0.000002 + 0.1168, 0.432494 + 0.0238, 0.772246 + 0.0025]  # start + spostamento della demo
+    # goal coerente con la scena (hw.py plan lo verifica): modello del planner, centro nominale, asse verticale, k = 2
+    th = math.radians(theta_star)
+    n = (math.cos(th), math.sin(th), 0.0)
+    r = (-math.sin(th), math.cos(th), 0.0)
+    gp = [c + 0.1975 * ni + 0.068 * ri for c, ni, ri in zip((0.0, 0.72, 0.70), n, r)]
+    R = np.column_stack([np.cross([-v for v in r], [-v for v in n]), [-v for v in r], [-v for v in n]])
+    gq = [float(v) for v in reach_check.R_to_quat_wxyz(R)]
     cmd = dict(format="grasp_command_v2", status="SELECTED", frame_id="world", stamp_unix_s=time.time(), theta_star_deg=theta_star,
                contact_time_s=tau, omega_deg_s=omega, weights_sha256=sha, start_pose=dict(position_m=sp, quaternion_wxyz=q),
-               goal_pose=dict(position_m=gp, quaternion_wxyz=q), k=0, wrist_flip=False)
+               goal_pose=dict(position_m=gp, quaternion_wxyz=gq), k=2, wrist_flip=False)
     path = os.path.join(tmp, name)
     with open(path, "w") as f:
         yaml.safe_dump(cmd, f, sort_keys=False)

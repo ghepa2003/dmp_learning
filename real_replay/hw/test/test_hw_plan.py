@@ -14,10 +14,24 @@ import yaml
 HW_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, HW_DIR)
 import hw  # noqa: E402
+import numpy as np  # noqa: E402
+import reach_check  # noqa: E402
 
 CONFIG = os.path.join(HW_DIR, "hw_config.yaml")
 CMD = os.path.join(HW_DIR, "examples", "grasp_command_nominale.yaml")
 WEIGHTS = os.path.join(HW_DIR, "examples", "weights_sintetico_test.yaml")
+
+
+def planner_goal(cmd, k=2):
+    """goal_pose come il planner (centro nominale, asse verticale): il file di esempio ha un goal sintetico non coerente."""
+    th = math.radians(cmd["theta_star_deg"])
+    n = np.array([math.cos(th), math.sin(th), 0.0])
+    r0 = {0: (0.0, -1.0, 0.0), 2: (0.0, 1.0, 0.0)}[k]
+    r = np.array([math.cos(th) * r0[0] - math.sin(th) * r0[1], math.sin(th) * r0[0] + math.cos(th) * r0[1], 0.0])
+    z, y = -n, -r
+    q = reach_check.R_to_quat_wxyz(np.column_stack([np.cross(y, z), y, z]))
+    p = np.array([0.0, 0.72, 0.70]) + 0.1975 * n + 0.068 * r
+    return k, {"position_m": [float(v) for v in p], "quaternion_wxyz": [float(v) for v in q]}
 
 
 def failed(checks):
@@ -29,6 +43,7 @@ class PlanTest(unittest.TestCase):
         self.cfg = hw.load_config(CONFIG)
         with open(CMD) as f:
             self.cmd = yaml.safe_load(f)
+        self.cmd["k"], self.cmd["goal_pose"] = planner_goal(self.cmd)
         self.tmp = tempfile.mkdtemp()
 
     def tearDown(self):
@@ -65,6 +80,7 @@ class PlanTest(unittest.TestCase):
         ok, checks, info = self.plan()
         self.assertFalse(ok)
         self.assertTrue(any(n.startswith("verifica cinematica") for n in failed(checks)), failed(checks))
+        self.assertIn(hw.COMMAND_SCENE_NAME, failed(checks))
         self.assertFalse(info["robot1_reach"]["goal_ik_ok"])
 
     def test_start_senza_quaternione_e_accettato(self):
@@ -103,11 +119,14 @@ class PlanTest(unittest.TestCase):
         cfg = copy.deepcopy(self.cfg)
         cfg["scene"]["omega_deg_s"] = 2.0
         cmd = dict(self.cmd, omega_deg_s=2.0, theta_star_deg=-10.0)
+        cmd["k"], cmd["goal_pose"] = planner_goal(cmd)  # theta* cambiato: il goal deve seguirlo (coerenza comando <-> scena)
         # theta_trig = -10 - 2*21.466 = -52.932; s=+1: theta0 <= -68.932 (condizione A)
         ok, checks, info = self.plan(cfg=cfg, cmd=cmd, theta0=-100.0)
         self.assertFalse(ok)
         self.assertAlmostEqual(info["theta_end"], -10.0 + 2.0 * 13.0, places=9)
-        self.assertEqual(failed(checks), ["D: theta_end = theta* + omega*(T_close_max+T_follow+T_ramp) dentro la finestra con margine"])
+        # a theta* -10 il goal coerente non e' raggiungibile dal robot 1: la portata non e' l'oggetto di questo test
+        self.assertEqual([n for n in failed(checks) if not n.startswith("verifica cinematica")],
+                         ["D: theta_end = theta* + omega*(T_close_max+T_follow+T_ramp) dentro la finestra con margine"])
 
     def test_schema_v2(self):
         cmd = dict(self.cmd, goal_pose=None)
@@ -171,6 +190,79 @@ class IkTest(unittest.TestCase):
         # psi0 = +30 -> q7 = -165 deg, limite -166 deg: margine 1 deg < ik_limit_margin_deg (10)
         r = hw.compute_ik(self.cfg, 30.0)
         self.assertFalse(r["ok"])
+
+
+class CommandSceneTest(unittest.TestCase):
+    """Comandi veri del planner (indipendenti dalla formula verificata) contro le config."""
+
+    def cmd(self, rel):
+        with open(os.path.join(HW_DIR, "examples", rel)) as f:
+            return yaml.safe_load(f)
+
+    def cfg(self, name):
+        return hw.load_config(os.path.join(HW_DIR, name))
+
+    def test_comandi_di_campagna_coerenti(self):
+        for scen, weight, thetas in (("snom", 2, (10, 20, 30, 40, 50)), ("somega", 3, (10, 15, 20, 25, 30)), ("sc", 2, (10, 20, 30, 40, 50))):
+            for t in thetas:
+                ok, det, blocking = hw.check_command_scene(self.cfg("hw_config_%s_nomock_th0m%d.yaml" % (scen, t)),
+                                                           self.cmd("campagna_scenari/grasp_cmd_%s_w%d_th0m%d.yaml" % (scen, weight, t)))
+                self.assertTrue(ok and blocking, "%s %d: %s" % (scen, t, det))
+
+    def test_sinc(self):
+        cfg, cmd = self.cfg("hw_config_sinc_nomock_th0m10.yaml"), self.cmd("sinc/grasp_cmd_sinc_w2_th0m10.yaml")
+        ok, det, blocking = hw.check_command_scene(cfg, cmd)
+        self.assertTrue(ok and blocking, det)
+        flipped = copy.deepcopy(cmd)
+        w, x, y, z = cmd["goal_pose"]["quaternion_wxyz"]
+        flipped["goal_pose"]["quaternion_wxyz"] = [-z, y, -x, w]  # q * (0,0,0,1): pi attorno a z_tcp
+        self.assertTrue(hw.check_command_scene(cfg, flipped)[0], "wrist_flip opposto accettato")
+
+    def test_comando_snom_su_scena_sinc_rifiutato(self):
+        cfg, cmd = self.cfg("hw_config_sinc_nomock_th0m10.yaml"), self.cmd("campagna_scenari/grasp_cmd_snom_w2_th0m10.yaml")
+        dp, da = hw.command_scene_error(cfg, cmd)
+        self.assertAlmostEqual(dp * 1e3, 35.5, delta=0.1)
+        self.assertAlmostEqual(da, 10.0, delta=0.01)
+        self.assertEqual(hw.check_command_scene(cfg, cmd)[::2], (False, True))
+
+    def test_centro_sbagliato_rifiutato(self):
+        self.assertFalse(hw.check_command_scene(self.cfg("hw_config_snom_nomock_th0m10.yaml"),
+                                                self.cmd("campagna_scenari/grasp_cmd_sc_w2_th0m10.yaml"))[0])
+
+    def test_regola_di_blocco(self):
+        cfg = self.cfg("hw_config_snom_nomock_th0m10.yaml")
+        self.assertTrue(hw.command_scene_blocking(cfg))
+        del cfg["scene"]["center_m"]
+        self.assertFalse(hw.command_scene_blocking(cfg))
+        cfg["plan"]["command_scene_check"] = {}
+        self.assertTrue(hw.command_scene_blocking(cfg))
+        del cfg["plan"]["command_scene_check"]
+        cfg["scene"]["axis_tilt_deg"] = [-10.0, 0.0]
+        self.assertTrue(hw.command_scene_blocking(cfg))
+
+
+class PhaseSourceTest(unittest.TestCase):
+    def test_default_flange_e_q7(self):
+        cfg = hw.load_config(CONFIG)
+        q = hw.compute_ik(cfg)["q"]
+        g = hw.sat_geom(cfg, q)
+        self.assertEqual(g["theta"], g["theta_flange"])
+        cfg = hw.load_config(os.path.join(HW_DIR, "hw_config_sinc_nomock_th0m10.yaml"))
+        g = hw.sat_geom(cfg, hw.compute_ik(cfg)["q"])
+        self.assertEqual(g["theta"], g["theta_q7"])
+        self.assertAlmostEqual(g["theta"], -10.411, places=3)
+
+    def test_valore_sconosciuto(self):
+        with open(CONFIG) as f:
+            c = yaml.safe_load(f)
+        c["scene"]["phase_source"] = "axis"
+        d = tempfile.mkdtemp()
+        p = os.path.join(d, "c.yaml")
+        with open(p, "w") as f:
+            yaml.safe_dump(c, f)
+        with self.assertRaises(hw.HwError):
+            hw.load_config(p)
+        shutil.rmtree(d)
 
 
 class ProtocolTest(unittest.TestCase):

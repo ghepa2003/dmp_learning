@@ -1,0 +1,26 @@
+# GraspCommand hardware (grasp_command_v2) generato da tools/make_hw_grasp_command.py
+# params: /root/thesis_ws/config/grasp_planner_hardware_sinc_j1ns1.yaml  weights: /root/thesis_ws/runs/20261124T165020_prodmp
+# Diagnostica (solo commenti, non chiavi):
+#   cost: 51.68246733888317
+#   d_pos_m: 0.031226001273849627
+#   w_hat: 0.8311507960063207
+#   min_joint_margin_rad: 0.9041699016493552
+#   posthoc_dv_m_s: nan
+#   evaluations: 720
+#   selection_elapsed_s: 2.47650337
+#   provisional_delay_s: 32.05749663
+#   snapshot_theta_deg: -9.99999999999999
+#   start_quat_vs_ref_max_abs: 3.5792563679581946e-07
+#   theta0_deg: -10.0
+format: grasp_command_v2
+status: SELECTED
+frame_id: world
+stamp_unix_s: 1796205794.255
+theta_star_deg: -122
+contact_time_s: 21.466
+omega_deg_s: -2
+weights_sha256: "50326451fe00f8ee8264d54105e9a79268d322f3def62215a6b655876c37ba4a"
+start_pose: {position_m: [2.273e-06, 0.432493844, 0.772246186], quaternion_wxyz: [0.494584964, -0.505353351, -0.505353166, -0.494592642]}
+goal_pose: {position_m: [-0.046991784, 0.519567978, 0.735341573], quaternion_wxyz: [-0.287606238, 0.645974188, 0.395409094, 0.586218089]}
+k: 2
+wrist_flip: true

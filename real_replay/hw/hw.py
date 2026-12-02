@@ -45,6 +45,7 @@ STATE_MAGIC = 0x53544153  # 'SATS'
 CMD_MAGIC = 0x43544153  # 'SATC'
 PROTOCOL_VERSION = 3  # v2: campo flags (bit 0 omega_valid); v3: comando STOP_RAMP (4), STOP (3) = stop duro (layout invariato)
 FLAG_OMEGA_VALID = 1 << 0
+FLAG_PHASE_Q7 = 1 << 1  # theta/omega_meas pubblicati da q7 (scene.phase_source: q7)
 CMD_HEARTBEAT, CMD_START, CMD_STOP, CMD_STOP_RAMP = 1, 2, 3, 4
 STATE_NAMES = {0: "INIT", 1: "WAIT_START", 2: "RUNNING", 3: "STOPPING", 4: "HOLD", 5: "DONE"}
 FAULT_NAMES = {0: "window", 1: "heartbeat", 2: "tracking", 3: "safety", 4: "phase_mismatch(warn)", 5: "stop_command",
@@ -160,7 +161,14 @@ def load_config(path):
     for sec in ("scene", "mockup", "robot1", "robot2", "udp", "timing", "paths", "planner", "plan"):
         if sec not in cfg:
             raise HwError("config: sezione '%s' mancante" % sec)
+    if phase_source(cfg) not in ("flange", "q7"):
+        raise HwError("config: scene.phase_source deve essere 'flange' o 'q7'")
     return cfg
+
+
+def phase_source(cfg):
+    """scene.phase_source (opzionale, default flange): sorgente di theta, come satellite_node."""
+    return cfg["scene"].get("phase_source", "flange")
 
 
 def cfg_path(cfg, p):
@@ -190,12 +198,15 @@ def sat_geom(cfg, q2):
     p1 = Rb @ F[:3, 3] + tb
     z = R1[:, 2]
     x_angle = math.degrees(math.atan2(R1[1, 0], R1[0, 0]))
+    th_f = wrap_branch(x_angle + float(sc["collar_phase_offset_deg"]))
+    th_q = wrap_branch(float(sc["q7_phase"]["offset_deg"]) + float(sc["q7_phase"]["sign"]) * math.degrees(q2[6]))
     return {
         "flange1": p1, "flange2": F[:3, 3], "R1": R1,
         "center": p1 + float(sc["flange_to_center_m"]) * z,
         "axis": -z,
-        "theta_flange": wrap_branch(x_angle + float(sc["collar_phase_offset_deg"])),
-        "theta_q7": wrap_branch(float(sc["q7_phase"]["offset_deg"]) + float(sc["q7_phase"]["sign"]) * math.degrees(q2[6])),
+        "theta_flange": th_f,
+        "theta_q7": th_q,
+        "theta": th_q if phase_source(cfg) == "q7" else th_f,  # quella pubblicata (scene.phase_source)
     }
 
 
@@ -565,6 +576,72 @@ def cmd_reset(args, cfg):
     return 0
 
 
+# ---- coerenza comando <-> scena ---------------------------------------------------------------------------------------
+# Il GraspCommand non contiene centro e asse: il goal del planner (CubeSatelliteModel::graspPoseAt) li determina.
+#   n0 = R_tilt . x (rotazione minima z -> asse),  u0 = n0 x asse,  r0 = cos(k pi/2) u0 + sin(k pi/2) asse
+#   n = R(asse, theta*) n0,  r = R(asse, theta*) r0
+#   p_goal = c + radial_m n + rim_m r;   z_tcp = -n;   y_tcp = -r  (+r con wrist_flip: rotazione di pi attorno a z_tcp)
+# radial_m = cube_side/2 + standoff - grasp_depth, rim_m = grasp_radius dei parametri del planner.
+COMMAND_SCENE_NAME = "coerenza comando <-> scena (centro, asse)"
+COMMAND_SCENE_DEFAULTS = {"radial_m": 0.1975, "rim_m": 0.068, "tol_pos_m": 0.002, "tol_ang_deg": 0.5}
+
+
+def command_scene_params(cfg):
+    p = dict(COMMAND_SCENE_DEFAULTS)
+    user = cfg["plan"].get("command_scene_check") or {}
+    unknown = set(user) - set(p)
+    if unknown:
+        raise HwError("plan.command_scene_check: chiavi sconosciute %s" % sorted(unknown))
+    p.update({k: float(v) for k, v in user.items()})
+    return p
+
+
+def command_scene_blocking(cfg):
+    """BLOCCANTE se scene.center_m e' esplicito, o l'asse e' inclinato, o la sezione esiste; altrimenti WARN."""
+    sc = cfg["scene"]
+    tilted = any(float(x) != 0.0 for x in sc.get("axis_tilt_deg", [0.0, 0.0]))
+    return "center_m" in sc or tilted or "command_scene_check" in cfg["plan"]
+
+
+def command_scene_error(cfg, cmd):
+    """(errore di posizione [m], errore di orientazione [deg]) del goal rispetto al modello del planner.
+    Orientazione: il minore fra le due scelte di wrist_flip (entrambe accettate)."""
+    from reach_check import quat_wxyz_to_R, rot_axis
+    sc = cfg["scene"]
+    p = command_scene_params(cfg)
+    a = axis_from_tilt(sc["axis_tilt_deg"])
+    c = np.array(sc["center_m"], dtype=float)
+    ex = np.array([1.0, 0.0, 0.0])
+    ez = np.array([0.0, 0.0, 1.0])
+    v = np.cross(ez, a)
+    n0 = ex if np.linalg.norm(v) < 1e-12 else rot_axis(v, math.atan2(np.linalg.norm(v), float(ez @ a))) @ ex
+    u0 = np.cross(n0, a)
+    k = int(cmd["k"])
+    r0 = math.cos(k * math.pi / 2) * u0 + math.sin(k * math.pi / 2) * a
+    R = rot_axis(a, float(cmd["theta_star_deg"]) * DEG)
+    n, r = R @ n0, R @ r0
+    dp = float(np.linalg.norm(np.array(cmd["goal_pose"]["position_m"], dtype=float) - (c + p["radial_m"] * n + p["rim_m"] * r)))
+    Rg = quat_wxyz_to_R(cmd["goal_pose"]["quaternion_wxyz"])
+    errs = []
+    for y in (r, -r):
+        M = np.column_stack([np.cross(y, -n), y, -n])
+        errs.append(math.degrees(float(np.linalg.norm(rot_log(M @ Rg.T)))))
+    return dp, min(errs)
+
+
+def check_command_scene(cfg, cmd):
+    """(ok, dettaglio, bloccante)."""
+    p = command_scene_params(cfg)
+    blocking = command_scene_blocking(cfg)
+    try:
+        dp, da = command_scene_error(cfg, cmd)
+    except (KeyError, TypeError, ValueError) as e:
+        return False, "non calcolabile: %r (servono k, theta_star_deg, goal_pose)" % e, blocking
+    ok = dp <= p["tol_pos_m"] and da <= p["tol_ang_deg"]
+    return ok, ("goal vs modello del planner: posizione %.1f mm (tol %.1f), orientazione %.3f deg (tol %.2f)"
+                % (dp * 1e3, p["tol_pos_m"] * 1e3, da, p["tol_ang_deg"])), blocking
+
+
 # ---- plan ------------------------------------------------------------------------------------------------------------
 def sha256_file(path):
     h = hashlib.sha256()
@@ -623,7 +700,8 @@ def check_robot1_reach(cfg, cmd, plan):
         if not os.path.exists(urdf) or not isinstance(cmd.get("goal_pose"), dict):
             return None
         step = float(cfg["plan"].get("reach_step_deg", 0.5))
-        key = json.dumps([urdf, step, cmd["goal_pose"], cmd["omega_deg_s"], cfg["scene"]["center_m"], cfg["timing"]], sort_keys=True, default=str)
+        key = json.dumps([urdf, step, cmd["goal_pose"], cmd["omega_deg_s"], cfg["scene"]["center_m"], cfg["scene"].get("axis_tilt_deg"),
+                          cfg["timing"]], sort_keys=True, default=str)
         if key not in _REACH_CACHE:  # pura funzione degli ingressi: plan_feasibility puo' essere chiamata molte volte (test)
             _REACH_CACHE[key] = reach_check.analyse(reach_check.Arm(urdf), cmd, cfg, step_deg=step)
         return _REACH_CACHE[key]
@@ -672,6 +750,9 @@ def plan_feasibility(cfg, cmd, weights_path, theta0_deg=None):
     add("omega comando coerente con scene.omega_deg_s", abs(w_cmd - w_cfg) <= float(pl["omega_tol_deg_s"]),
         "comando %.3f, config %.3f deg/s (tol %.2f)" % (w_cmd, w_cfg, float(pl["omega_tol_deg_s"])))
     add("omega != 0", w_cmd != 0.0, "omega %.3f deg/s" % w_cmd)
+    if poses_ok:
+        ok_cs, det_cs, blocking_cs = check_command_scene(cfg, cmd)
+        add(COMMAND_SCENE_NAME, ok_cs, det_cs, blocking_cs)
     dom = [float(x) for x in pl["omega_domain_deg_s"]]
     add("E: |omega| nel dominio %s deg/s" % dom, any(abs(abs(w_cmd) - d) <= float(pl["omega_tol_deg_s"]) for d in dom),
         "|omega| %.3f deg/s" % abs(w_cmd), blocking=False)
@@ -680,7 +761,9 @@ def plan_feasibility(cfg, cmd, weights_path, theta0_deg=None):
     m = float(cfg["robot2"]["window_margin_deg"])
     if theta0_deg is None:
         q2, src = robot2_start_q(cfg)
-        theta0 = sat_geom(cfg, q2)["theta_flange"]
+        theta0 = sat_geom(cfg, q2)["theta"]
+        if phase_source(cfg) == "q7":
+            src += ", phase_source q7"
     else:
         theta0, src = float(theta0_deg), "argomento"
     info.update(theta0=theta0, theta0_src=src, window=(lo, hi), margin=m)

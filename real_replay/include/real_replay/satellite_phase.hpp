@@ -114,11 +114,13 @@ struct PhaseParams {
   int q7_sign = -1;
   double flange_to_center_m = 0.1035;
   BaseTransform base2_in_base1;
+  bool source_q7 = false;  ///< scene.phase_source: which phase SatGeom::theta carries (false = flange)
 };
 
 struct SatGeom {
   double theta_flange = 0.0;  ///< phase from the flange x axis, branch [-270, 90) deg [rad]
   double theta_q7 = 0.0;      ///< phase from q7, same branch [rad]
+  double theta = 0.0;         ///< the phase selected by PhaseParams::source_q7 (the ONLY point of choice) [rad]
   Eigen::Vector3d center = Eigen::Vector3d::Zero();   ///< frame 1 [m]
   Eigen::Vector3d axis_up = Eigen::Vector3d::UnitZ();  ///< frame 1, unit
   Eigen::Vector3d flange = Eigen::Vector3d::Zero();   ///< flange position, frame 1 [m]
@@ -143,8 +145,24 @@ inline SatGeom computeSatGeom(const PhaseParams& p, const Q7& q) noexcept {
   g.center = p1 + p.flange_to_center_m * R1.col(2);
   g.theta_flange = phaseFromFlangeRotation(p, R1);
   g.theta_q7 = phaseFromQ7(p, q[6]);
+  g.theta = p.source_q7 ? g.theta_q7 : g.theta_flange;
   return g;
 }
+
+/// Rotation of the satellite ABOUT `axis_up`, convention of the grasp planner: signed angle about the axis from n0 to the
+/// collar normal, where n0 = the +x of frame 1 carried by the minimal rotation z -> axis_up (R_tilt . x). The collar
+/// normal is fixed in the flange frame: Rz(-collar_offset) . x. R1 = flange rotation in frame 1. For a vertical axis it
+/// equals phaseFromFlangeRotation(). Used only to CHECK the q7 source at q0 (not for control).
+inline double phaseAboutAxis(const PhaseParams& p, const Eigen::Matrix3d& R1, const Eigen::Vector3d& axis_up) noexcept {
+  const Eigen::Vector3d a = axis_up.normalized();
+  const Eigen::Vector3d n = R1 * (Eigen::AngleAxisd(-p.collar_offset_rad, Eigen::Vector3d::UnitZ()) * Eigen::Vector3d::UnitX());
+  const Eigen::Vector3d n0 = Eigen::Quaterniond::FromTwoVectors(Eigen::Vector3d::UnitZ(), a) * Eigen::Vector3d::UnitX();
+  const Eigen::Vector3d n_perp = n - n.dot(a) * a;
+  return unwrapPhase(std::atan2(n0.cross(n_perp).dot(a), n0.dot(n_perp)));
+}
+
+/// Largest |theta_q7 - phaseAboutAxis(q0)| accepted by satellite_node with scene.phase_source = q7.
+constexpr double kPhaseQ7TolRad = 0.1 * kDeg;
 
 /// Smallest signed difference a - b on the circle, (-pi, pi].
 inline double angleDiff(double a, double b) noexcept { return wrapPi(a - b); }

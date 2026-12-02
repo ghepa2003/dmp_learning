@@ -49,6 +49,7 @@ int main() {
   std::uint32_t flags = 0;
   std::memcpy(&flags, buf + 116, 4);
   check(flags == kFlagOmegaValid, "flags at offset 116 (bit 0 = omega_valid)");
+  check(kFlagOmegaValid == 1u && kFlagPhaseQ7 == 2u, "flag bits: 0 = omega_valid, 1 = phase from q7 (distinct)");
   StatePacket q;
   check(unpackState(buf, sizeof buf, q), "unpack ok");
   check(q.seq == 42 && q.t_mono_ns == p.t_mono_ns && q.theta == p.theta && std::isnan(q.omega_meas) && q.center[1] == 0.72 && q.faults == p.faults && q.flags == p.flags,

@@ -2,6 +2,8 @@
 //   test_satellite_phase <hw_config.yaml>
 #include <cmath>
 #include <cstdio>
+#include <fstream>
+#include <sstream>
 #include <random>
 #include <string>
 
@@ -163,6 +165,65 @@ static void testHeartbeat() {
   check(h.update(11.0, 3), "latched: a late heartbeat does not clear the timeout");
 }
 
+static void testPhaseSource() {
+  std::printf("phase source (flange | q7) and rotation about the axis\n");
+  PhaseParams p;
+  p.base2_in_base1 = BaseTransform::fromYaw({0.0, 0.975, 0.0}, 0.0);
+  // S-inc start pose: IK of centre (0, 0.72, 0.70), axis_tilt [-10, 0], psi0 -10 (hw.py ik)
+  const Q7 qi = {-90.0 * kDeg, -42.5669 * kDeg, 0.0, -101.1673 * kDeg, 0.0, 68.6004 * kDeg, -124.589 * kDeg};
+  const Eigen::Vector3d ax = axisFromTilt(-10.0 * kDeg, 0.0);
+  SatGeom g = computeSatGeom(p, qi);
+  check(g.theta == g.theta_flange, "default source: theta is theta_flange (bit identical)");
+  p.source_q7 = true;
+  g = computeSatGeom(p, qi);
+  check(g.theta == g.theta_q7, "q7 source: theta is theta_q7");
+  const auto about = [&](const Q7& q, const Eigen::Vector3d& a) {
+    return phaseAboutAxis(p, Eigen::Matrix3d(p.base2_in_base1.R * pandaFlangeFk(q).linear()), a);
+  };
+  check(std::fabs(angleDiff(g.theta_q7, about(qi, ax))) < 0.002 * kDeg, "S-inc: theta_q7 = rotation about the tilted axis");
+  check(std::fabs(angleDiff(g.theta_flange, about(qi, ax))) > 0.4 * kDeg, "S-inc: theta_flange differs from it by > 0.4 deg");
+  Q7 q2 = qi;
+  q2[6] += 69.0 * kDeg;
+  check(std::fabs(angleDiff(about(q2, ax), about(qi, ax)) + 69.0 * kDeg) < 1e-3 * kDeg, "J7 +69 deg = -69 deg about the axis");
+  const Q7 qv = {-90.0 * kDeg, -35.456 * kDeg, 0.0, -93.701 * kDeg, 0.0, 58.246 * kDeg, -100.0 * kDeg};
+  const SatGeom gv = computeSatGeom(p, qv);
+  const Eigen::Vector3d av = gv.axis_up;
+  check(std::fabs(angleDiff(about(qv, av), gv.theta_flange)) < 0.01 * kDeg, "vertical axis: rotation about the axis = theta_flange");
+}
+
+static void testPhaseSourceConfig(const char* path) {
+  std::printf("scene.phase_source in the hw_config loader\n");
+  std::ifstream in(path);
+  std::stringstream ss;
+  ss << in.rdbuf();
+  const std::string base = ss.str();
+  const auto load = [&](const std::string& line) {
+    std::string s = base;
+    const std::size_t at = s.find("scene:\n");
+    s.insert(at + 7, line);
+    const std::string tmp = "test_phase_source_tmp.yaml";
+    std::ofstream(tmp) << s;
+    const real_replay::HwConfig c = real_replay::loadHwConfig(tmp);
+    std::remove(tmp.c_str());
+    return c.scene.phase_q7;
+  };
+  try {
+    check(!real_replay::loadHwConfig(path).scene.phase_q7, "key absent: flange");
+    check(!load("  phase_source: flange\n"), "flange");
+    check(load("  phase_source: q7\n"), "q7");
+  } catch (const std::exception& e) {
+    check(false, std::string("load: ") + e.what());
+  }
+  bool threw = false;
+  try {
+    load("  phase_source: axis\n");
+  } catch (const std::exception&) {
+    threw = true;
+  }
+  std::remove("test_phase_source_tmp.yaml");
+  check(threw, "any other value refused");
+}
+
 static void testConfig(const char* path) {
   std::printf("hw_config loader: %s\n", path);
   try {
@@ -186,7 +247,9 @@ int main(int argc, char** argv) {
   testHeartbeat();
   testOmegaValid();
   testMassConfirmation();
+  testPhaseSource();
   if (argc > 1) testConfig(argv[1]);
+  if (argc > 1) testPhaseSourceConfig(argv[1]);
   std::printf("%s (%d failure(s))\n", g_fail == 0 ? "ALL PASS" : "FAILED", g_fail);
   return g_fail == 0 ? 0 : 1;
 }

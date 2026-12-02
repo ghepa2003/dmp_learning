@@ -84,6 +84,7 @@ struct TaskParams {
   double omega_domain[2] = {kNaN, kNaN};  ///< plan.omega_domain_deg_s [rad/s] (warning only)
   double tau_tol_s = 1e-6;
   double psi_lo = kNaN, psi_hi = kNaN;  ///< scene.psi_window_deg
+  bool phase_q7 = false;                ///< scene.phase_source == "q7" (optional key, default flange)
   double window_margin = kNaN;          ///< robot2.window_margin_deg
   double sat_ramp_s = kNaN;             ///< robot2.control.ramp_s
   double sat_omega_window_s = kNaN;     ///< robot2.control.omega_window_s
@@ -178,6 +179,7 @@ struct ValidationContext {
   bool path_ok = false;
   std::string path_detail;
   double stop_at_fraction = 1.0;  ///< trajectory.stop_at_fraction of the real_replay config: must be 1
+  bool sat_phase_q7 = false;      ///< kFlagPhaseQ7 of the satellite sample used by VALIDATE
 };
 
 /// Everything VALIDATE checks except the feasibility (which needs theta0 from the satellite).

@@ -5,7 +5,8 @@ Cinematica: stessa del planner (fer_flat_effort.urdf, frame fer_hand_tcp) letta 
 IPOTESI (dichiarate):
   - frame = base robot 1 = world (robot_base_world = 0, come il planner);
   - dopo la presa la mano e' RIGIDA sul satellite: per una rotazione di fase d (rad, firmata, d = omega * t, negativa per
-    omega < 0, antioraria positiva dall'alto) p(d) = c + Rz(d) (p_goal - c),  q(d) = Rz(d) * q_goal;
+    omega < 0, antioraria positiva dall'alto) p(d) = c + R(a, d) (p_goal - c),  q(d) = R(a, d) * q_goal, con a l'asse di
+    scene.axis_tilt_deg (verticale: R = Rz);
   - il follow dura omega*(T_close_max + T_follow + T_ramp) (da hw_config.yaml, sezione timing);
   - IK: damped least squares con pull verso il seed nello spazio nullo, clamp ai limiti URDF, seed = soluzione precedente.
 NON modellati: carico del mockup (0.4 kg), collisioni (mano/mockup/robot 2/ambiente), dinamica, limiti di velocita'/coppia,
@@ -143,15 +144,20 @@ class Arm:
         return np.degrees(m)
 
 
-def follow_scan(arm, c, p_goal, R_goal, q_goal_sol, d_end_deg, step_deg=0.5):
+def axis_from_tilt(tilt_deg):
+    """Ry(tilt_y) * Rx(tilt_x) * z, come hw.py e satellite_node."""
+    return rot_axis([0, 1, 0], math.radians(tilt_deg[1])) @ rot_axis([1, 0, 0], math.radians(tilt_deg[0])) @ np.array([0.0, 0.0, 1.0])
+
+
+def follow_scan(arm, c, p_goal, R_goal, q_goal_sol, d_end_deg, step_deg=0.5, axis=(0.0, 0.0, 1.0)):
     """IK continua da d=0 a d_end (firmato), passo step_deg. Ritorna lista di dict per ogni passo."""
     n = int(round(abs(d_end_deg) / step_deg))
     sgn = -1.0 if d_end_deg < 0 else 1.0
     out, q_prev = [], q_goal_sol
     for i in range(n + 1):
         d = sgn * i * step_deg
-        Rz = rot_z(math.radians(d))
-        p_d, R_d = c + Rz @ (p_goal - c), Rz @ R_goal
+        Ra = rot_axis(axis, math.radians(d))
+        p_d, R_d = c + Ra @ (p_goal - c), Ra @ R_goal
         q, ok, ep, eo = arm.ik(R_d, p_d, q_prev)
         m = arm.margins_deg(q)
         jump = float(np.degrees(np.max(np.abs(q - q_prev)))) if i > 0 else 0.0
@@ -180,7 +186,9 @@ def analyse(arm, cmd, cfg, step_deg=0.5, q_seed=Q_MEAS):
     qg, ok, ep, eo = arm.ik(R_goal, p_goal, q_seed)
     res = {"goal_ik_ok": ok, "goal_q": qg, "goal_err": (ep, eo), "goal_margins_deg": arm.margins_deg(qg)}
     res["d_close_deg"], res["d_full_deg"] = d_close, d_full
-    res["scan_full"] = follow_scan(arm, c, p_goal, R_goal, qg, d_full, step_deg) if ok else []
+    axis = axis_from_tilt(cfg["scene"].get("axis_tilt_deg", [0.0, 0.0]))
+    res["axis"] = axis
+    res["scan_full"] = follow_scan(arm, c, p_goal, R_goal, qg, d_full, step_deg, axis) if ok else []
     res["scan_close"] = [r for r in res["scan_full"] if abs(r["d_deg"]) <= abs(d_close) + 1e-9]
     full = res["scan_full"]
     res["min_margin_close_deg"] = min([r["margin_deg"] for r in res["scan_close"]], default=None)

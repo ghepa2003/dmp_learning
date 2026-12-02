@@ -19,6 +19,7 @@ struct HwScene {
   double psi_lo_rad = 0.0, psi_hi_rad = 0.0;
   std::array<double, 3> base2_t_m{};
   double base2_yaw_rad = 0.0;
+  bool phase_q7 = false;  ///< scene.phase_source (optional): "flange" (default) | "q7"
 };
 
 struct HwMockup {

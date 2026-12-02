@@ -94,6 +94,11 @@ HwConfig loadHwConfig(const std::string& path) {
   const YAML::Node b2 = req(sc, "base2_in_base1", "scene");
   c.scene.base2_t_m = arr<3>(b2, "t_m", "scene.base2_in_base1");
   c.scene.base2_yaw_rad = num(b2, "yaw_deg", "scene.base2_in_base1") * kDeg;
+  if (sc["phase_source"]) {  // optional; absent = flange
+    const std::string src = sc["phase_source"].as<std::string>();
+    check(src == "flange" || src == "q7", "scene.phase_source must be 'flange' or 'q7'");
+    c.scene.phase_q7 = src == "q7";
+  }
 
   const YAML::Node mk = req(root, "mockup", "");
   c.mockup.mass_kg = num(mk, "mass_kg", "mockup");

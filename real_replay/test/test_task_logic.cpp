@@ -235,6 +235,7 @@ struct Harness {
       x.tcp_p = m.command().start_p;
       x.tcp_q = m.command().start_q;
       x.path_checked = x.path_ok = true;
+      x.sat_phase_q7 = (last.flags & sat::kFlagPhaseQ7) != 0;
       m.setValidation(validateCommand(m.command(), p, x), feasibility(m.command(), p, tau, last.theta));
     }
     if (m.needsConfirmation()) m.setConfirmed(true);
@@ -573,6 +574,41 @@ static void testMachine() {
   }
 }
 
+static void testPhaseSourceBit() {
+  std::printf("VALIDATE: satellite phase source == scene.phase_source\n");
+  const GraspCommand c = nominalCmd();
+  for (const bool cfg_q7 : {false, true}) {
+    for (const bool sat_q7 : {false, true}) {
+      TaskParams p = g_params;
+      p.phase_q7 = cfg_q7;
+      Harness h(p, c);
+      h.corrupt = nullptr;
+      ValidationContext x;
+      x.now_unix_s = c.stamp_unix_s + 1.0;
+      x.tau = h.tau;
+      x.weights_sha256 = c.weights_sha256;
+      x.tcp_p = c.start_p;
+      x.tcp_q = c.start_q;
+      x.path_checked = x.path_ok = true;
+      x.sat_phase_q7 = sat_q7;
+      bool ok = false;
+      for (const Check& k : validateCommand(c, p, x)) {
+        if (k.name.rfind("satellite phase source", 0) == 0) ok = k.ok && k.blocking;
+      }
+      check(ok == (cfg_q7 == sat_q7), std::string("config ") + (cfg_q7 ? "q7" : "flange") + ", satellite " + (sat_q7 ? "q7" : "flange") +
+                                          (ok ? ": accepted" : ": refused"));
+    }
+  }
+  // end to end in the machine: config q7, a satellite that never sets the bit (e.g. a node that predates the key)
+  TaskParams p = g_params;
+  p.phase_q7 = true;
+  Harness h(p, c);
+  h.runUntil([&] { return h.in(TaskState::kFaultNoMotion) || h.in(TaskState::kWaitTrigger); }, 5.0);
+  check(h.in(TaskState::kFaultNoMotion) && h.n_start == 0 && !h.approach_started,
+        std::string("config q7, satellite without the bit: ") + toString(h.m.state()) + ", START sent " + std::to_string(h.n_start) +
+            "; reason: " + h.m.faultReason());
+}
+
 int main(int argc, char** argv) {
   if (argc < 3) {
     std::fprintf(stderr, "usage: %s <hw_config.yaml> <grasp_command_v2.yaml>\n", argv[0]);
@@ -593,6 +629,7 @@ int main(int argc, char** argv) {
   testFilter();
   testFeasibility();
   testMachine();
+  testPhaseSourceBit();
   std::printf("%s (%d failure(s))\n", g_fail == 0 ? "ALL PASS" : "FAILED", g_fail);
   return g_fail == 0 ? 0 : 1;
 }

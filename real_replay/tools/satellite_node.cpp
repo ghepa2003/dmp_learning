@@ -489,7 +489,7 @@ class Controller {
     // geometry / phase / omega (same code in robot and dry-run)
     const sat::SatGeom g = sat::computeSatGeom(p_.phase, in.q);
     if (t_ >= next_omega_t_) {
-      omega_.push(t_, g.theta_flange);
+      omega_.push(t_, g.theta);
       next_omega_t_ += p_.omega_sample_s;
       if (next_omega_t_ < t_) next_omega_t_ = t_ + p_.omega_sample_s;
     }
@@ -528,8 +528,8 @@ class Controller {
       const double e7n = (q0_[6] + p_.sign * nom.d) - in.q[6];
       if (std::fabs(e7n) > p_.max_track_err) set(Stop::kTracking, "J7 tracking error " + fmt("%.4f", e7n) + " rad");
       if (in.q[6] < p_.q7_lo || in.q[6] > p_.q7_hi) set(Stop::kWindow, "q7 " + fmt("%.2f", in.q[6] / kDeg) + " deg beyond the window edge");
-      if (g.theta_flange < p_.psi_lo || g.theta_flange > p_.psi_hi) {
-        set(Stop::kWindow, "theta " + fmt("%.2f", g.theta_flange / kDeg) + " deg beyond the window edge");
+      if (g.theta < p_.psi_lo || g.theta > p_.psi_hi) {
+        set(Stop::kWindow, "theta " + fmt("%.2f", g.theta / kDeg) + " deg beyond the window edge");
       }
       if (phase_ == Phase::kWait && t_ > p_.max_wait_s) set(Stop::kWaitTimeout, "no START within max_wait_start_s");
       if (rec_.size() + 2 >= cap_) set(Stop::kLogFull, "log buffer full");
@@ -667,7 +667,7 @@ class Controller {
     if (comms_.latest.load(p)) {
       p.state = static_cast<std::uint32_t>(sat::SatState::kDone);
       p.faults = faults_;
-      p.flags = 0;
+      p.flags &= sat::kFlagPhaseQ7;  // per-sample bits cleared, the phase source stays
       p.t_mono_ns = monoNs();
       comms_.latest.store(p);
     }
@@ -709,7 +709,7 @@ class Controller {
     sat::StatePacket p;
     p.state = static_cast<std::uint32_t>(st);
     p.t_mono_ns = monoNs();
-    p.theta = g.theta_flange;
+    p.theta = g.theta;
     p.omega_meas = omega_.last();
     p.theta_q7 = g.theta_q7;
     p.q7 = q7;
@@ -719,7 +719,7 @@ class Controller {
       p.axis[k] = g.axis_up[k];
     }
     p.faults = faults_;
-    p.flags = flags;
+    p.flags = flags | (p_.phase.source_q7 ? sat::kFlagPhaseQ7 : 0u);
     comms_.latest.store(p);
   }
 
@@ -768,6 +768,7 @@ sat::PhaseParams phaseParams(const real_replay::HwConfig& hw) {
   p.q7_sign = hw.scene.q7_phase_sign;
   p.flange_to_center_m = hw.scene.flange_to_center_m;
   p.base2_in_base1 = sat::BaseTransform::fromYaw(hw.scene.base2_t_m, hw.scene.base2_yaw_rad);
+  p.source_q7 = hw.scene.phase_q7;
   return p;
 }
 
@@ -822,9 +823,18 @@ int makeParams(const Cli& cli, const real_replay::HwConfig& hw, const real_repla
   const double mm = std::fabs(sat::angleDiff(g.theta_flange, g.theta_q7));
   std::printf("  theta0 from flange %.3f deg, from q7 %.3f deg, |diff| %.3f deg%s\n", g.theta_flange / kDeg, g.theta_q7 / kDeg, mm / kDeg,
               mm > r2.phase_mismatch_warn_rad ? "  [WARN] above phase_mismatch_warn_deg: the q7 formula does not hold here" : "");
+  std::printf("  phase_source = %s (published theta, omega_meas, window)\n", p.phase.source_q7 ? "q7" : "flange");
+  if (p.phase.source_q7) {  // q7 is a formula valid only for some postures: compare it with the rotation about the axis
+    const Eigen::Matrix3d R1 = p.phase.base2_in_base1.R * sat::pandaFlangeFk(q0).linear();
+    const double th_axis = sat::phaseAboutAxis(p.phase, R1, ax_cfg);
+    const double e = std::fabs(sat::angleDiff(g.theta_q7, th_axis));
+    check("q7 phase source: |theta_q7 - theta about the axis| at q0", e <= sat::kPhaseQ7TolRad,
+          fmt("theta_q7 %.3f deg, about the axis %.3f deg, |diff| %.3f deg (tol %.3f deg)", g.theta_q7 / kDeg, th_axis / kDeg, e / kDeg,
+              sat::kPhaseQ7TolRad / kDeg));
+  }
   const double m = r2.window_margin_rad;
-  check("theta0 inside the phase window with margin", sat::insideWindow(g.theta_flange, p.psi_lo, p.psi_hi, m),
-        fmt("theta0 %.2f deg, admitted [%.2f, %.2f] deg", g.theta_flange / kDeg, (p.psi_lo + m) / kDeg, (p.psi_hi - m) / kDeg));
+  check("theta0 inside the phase window with margin", sat::insideWindow(g.theta, p.psi_lo, p.psi_hi, m),
+        fmt("theta0 %.2f deg, admitted [%.2f, %.2f] deg", g.theta / kDeg, (p.psi_lo + m) / kDeg, (p.psi_hi - m) / kDeg));
 
   const double max_travel = cli.max_travel_deg > 0.0 ? cli.max_travel_deg * kDeg : r2.max_travel_rad;
   const double min_travel = 0.5 * p.prof.speed_rad_s * (p.prof.ramp_s + p.prof.stop_ramp_s);
@@ -888,8 +898,11 @@ void printSummary(const Controller& c, const Params& p, const Comms& comms) {
     std::printf("steady omega_meas (omega_valid, LS over %.1f s): mean %.4f deg/s over %zu samples, commanded %.4f deg/s (rel. error %.3f %%)\n",
                 p.omega_window_s, mean, om.size(), p.omega_cmd_nominal / kDeg, 100.0 * (mean - p.omega_cmd_nominal / kDeg) / (p.omega_cmd_nominal / kDeg));
   }
-  std::printf("theta: start %.2f deg, end %.2f deg (from flange)   max |theta_flange - theta_q7| %.4f deg\n", r.front().theta_flange,
-              r.back().theta_flange, c.maxMismatch() / kDeg);
+  const bool q7 = p.phase.source_q7;
+  std::printf("theta: start %.2f deg, end %.2f deg (from %s)   max |theta_flange - theta_q7| %.4f deg\n",
+              q7 ? r.front().theta_q7 : r.front().theta_flange, q7 ? r.back().theta_q7 : r.back().theta_flange, q7 ? "q7" : "flange",
+              c.maxMismatch() / kDeg);
+  std::printf("phase_source=%s\n", q7 ? "q7" : "flange");
   std::printf("max |e_q7| %.5f rad   max |error| held joints %.5f rad   max callback %.1f us\n", c.maxE7(), c.maxHeldErr(), c.maxCbUs());
 }
 
@@ -907,6 +920,7 @@ void writeMeta(const std::string& csv, const Cli& cli, const real_replay::HwConf
     std::fprintf(f, "collar_phase_offset_deg: %.9g\nq7_phase_offset_deg: %.9g\nq7_phase_sign: %d\nbase2_t_m: %.9g %.9g %.9g\nbase2_yaw_deg: %.9g\n",
                  hw.scene.collar_phase_offset_rad / kDeg, hw.scene.q7_phase_offset_rad / kDeg, hw.scene.q7_phase_sign, hw.scene.base2_t_m[0],
                  hw.scene.base2_t_m[1], hw.scene.base2_t_m[2], hw.scene.base2_yaw_rad / kDeg);
+    std::fprintf(f, "phase_source: %s\n", p.phase.source_q7 ? "q7" : "flange");
     std::fprintf(f, "mockup_mass_kg: %.9g\nstop_reason: %s\nstop_message: %s\nfaults: 0x%x\n", hw.mockup.mass_kg, toString(c.stopReason()),
                  c.stopMessage().c_str(), c.faults());
     std::fclose(f);
