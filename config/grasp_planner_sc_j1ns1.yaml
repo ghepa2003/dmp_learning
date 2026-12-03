@@ -9,7 +9,7 @@
 /**:
   ros__parameters:
     satellite_rotation_axis: [0.0, 0.0, 1.0]
-    satellite_rotation_center: [0.015, 0.705, 0.715]          # HARDWARE: centro satellite, frame robot 1 = world
+    satellite_rotation_center: [-0.015, 0.735, 0.685]          # HARDWARE: centro satellite, frame robot 1 = world
     satellite_rotation_angular_velocity_deg_s: -2.0       # HARDWARE: -0.034906585 rad/s, oraria dall'alto
     satellite_odom_topic: "/free_target_object/odometry"
     satellite_q_ref: [0.0, 0.0, 0.0, 1.0]                 # x, y, z, w - identita'
@@ -20,7 +20,7 @@ grasp_planner_node:
     demo_params_path: "/root/thesis_ws/runs/20261124T165020_prodmp/weights_demo_params.yaml"   # HARDWARE (sovrascrivibile con --weights-dir)
     urdf_path: "/root/thesis_ws/fer_flat_effort.urdf"
     robot_base_world: [0.0, 0.0, 0.0]
-    cube_geometry.center_world: [0.015, 0.705, 0.715]         # HARDWARE: = satellite_rotation_center
+    cube_geometry.center_world: [-0.015, 0.735, 0.685]         # HARDWARE: = satellite_rotation_center
     cube_geometry.axis_world: [0.0, 0.0, 1.0]
     cube_geometry.face_normal_body: [1.0, 0.0, 0.0]
     cube_geometry.grasp_radius_m: 0.068                   # = campaign_A (meta' parete: 0.0725 - 0.009/2 = 0.06800)

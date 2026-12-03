@@ -5,7 +5,7 @@
 # Frame di riferimento di TUTTO cio' che e' pubblicato/controllato: base del robot 1 ("frame 1").
 
 scene:
-  center_m: [0.015, 0.705, 0.715]      # centro del satellite, frame 1
+  center_m: [-0.015, 0.735, 0.685]      # centro del satellite, frame 1
   # Inclinazione dell'asse di rotazione: [tilt_x_deg, tilt_y_deg].
   # Convenzione: axis_up = Ry(tilt_y) * Rx(tilt_x) * [0,0,1] (frame 1). [0,0] = asse verticale.
   # La flangia del robot 2 ha z = -axis_up. hw.py e satellite_node stampano il vettore risultante.

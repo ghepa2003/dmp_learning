@@ -204,7 +204,7 @@ class CommandSceneTest(unittest.TestCase):
         return hw.load_config(os.path.join(HW_DIR, name))
 
     def test_comandi_di_campagna_coerenti(self):
-        for scen, weight, thetas in (("snom", 2, (10, 20, 30, 40, 50)), ("somega", 3, (10, 15, 20, 25, 30)), ("sc", 2, (10, 20, 30, 40, 50))):
+        for scen, weight, thetas in (("snom", 2, (10, 20, 30, 40, 50)), ("somega", 3, (10, 15, 20, 25, 30)), ("sc", 2, (10, 30, 50))):
             for t in thetas:
                 ok, det, blocking = hw.check_command_scene(self.cfg("hw_config_%s_nomock_th0m%d.yaml" % (scen, t)),
                                                            self.cmd("campagna_scenari/grasp_cmd_%s_w%d_th0m%d.yaml" % (scen, weight, t)))

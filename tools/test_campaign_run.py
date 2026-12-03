@@ -26,7 +26,7 @@ def test_derive_paths_exist(scen, mode, th, cfg, gc):
 
 
 def test_all_campaign_files_exist():
-    ths = {"snom": [10, 20, 30, 40, 50], "sc": [10, 20, 30, 40, 50], "somega": [10, 15, 20, 25, 30]}
+    ths = {"snom": [10, 20, 30, 40, 50], "sc": [10, 30, 50], "somega": [10, 15, 20, 25, 30]}
     for s, l in ths.items():
         for m in cr.MODES:
             for t in l:

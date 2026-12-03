@@ -1,10 +1,12 @@
 # CAMPAGNA HARDWARE (stadio 3 con mockup). Config TRACCIATA della campagna, derivata da hw_config_j1ns1_grip_eps005.yaml.
+# Scenario S-c: centro (-0.015, 0.735, 0.685) m dal 3/12/2026 (prima (0.015, 0.705, 0.715): reflex del robot 2 nel
+# posizionamento, prima di qualsiasi presa). Asse verticale, omega -2 deg/s, theta0 -10/-30/-50.
 # Differenze rispetto a hw_config.yaml, ognuna un adattamento hardware dichiarato:
 #   - robot1.real_replay_config / real_replay_config_dry = task_robot1_hand_ff_j1ns1[_dry].yaml: adattamento hardware dichiarato,
 #     nullspace di J1 x1 (100 -> 1, analisi F5 del 2026-11-25; = s1.follow_joint1_nullspace_stiffness del planner *_j1ns1) e
 #     nello stop controllato il riferimento del nullspace = q corrente (stop_nullspace_to_current, F6). Include anche il
 #     friction feedforward della config _ff (gia' usata in tutte le run del 26/11).
-#   - mockup.mass_kg 0.4: adattamento hardware dichiarato, massa del mockup montato sul robot 2 (setLoad del satellite_node;
+#   - mockup.mass_kg 0.56: adattamento hardware dichiarato, massa del mockup montato sul robot 2 (setLoad del satellite_node;
 #     hw.py run in robot mode chiede di confermarla digitandola).
 #   - gripper.enabled true: adattamento hardware dichiarato, stadio 3 (apertura prima dell'avvicinamento, presa, follow, rilascio).
 #   - gripper.eps_in_m 0.005: adattamento hardware dichiarato, una chiusura a vuoto (larghezza ~0) NON deve risultare presa
@@ -17,7 +19,7 @@
 # Frame di riferimento di TUTTO cio' che e' pubblicato/controllato: base del robot 1 ("frame 1").
 
 scene:
-  center_m: [0.015, 0.705, 0.715]      # centro del satellite, frame 1
+  center_m: [-0.015, 0.735, 0.685]      # centro del satellite, frame 1
   # Inclinazione dell'asse di rotazione: [tilt_x_deg, tilt_y_deg].
   # Convenzione: axis_up = Ry(tilt_y) * Rx(tilt_x) * [0,0,1] (frame 1). [0,0] = asse verticale.
   # La flangia del robot 2 ha z = -axis_up. hw.py e satellite_node stampano il vettore risultante.
