@@ -81,7 +81,7 @@ robot2:
   control:                             # PD di giunto in coppia a 1 kHz (come satellite_j7)
     kp: [300.0, 300.0, 300.0, 300.0, 150.0, 100.0, 40.0]
     kd: [15.0, 15.0, 15.0, 15.0, 8.0, 6.0, 3.0]
-    max_track_err_rad: 0.05
+    max_track_err_rad: 0.08
     ramp_s: 2.0
     stop_ramp_s: 2.0                   # rampa di STOP normale (comando STOP_RAMP del task layer: RELEASE), e di Ctrl-C / heartbeat perso
     stop_hard_ramp_s: 0.5              # rampa del STOP duro (comando STOP: guasti del task layer). <= stop_ramp_s
@@ -127,7 +127,7 @@ task:                                  # task layer del robot 1 (real_replay --m
   sat_timeout_s: 2.0                   # nessun datagramma valido del satellite per piu' di cosi' = guasto
   sat_start_timeout_s: 2.0             # satellite non RUNNING entro cosi' dopo START = guasto
   trigger_max_age_s: 0.2               # eta' massima del campione per armare/far scattare il trigger
-  omega_meas_tol_deg_s: 0.1            # |omega_meas - omega_cmd| (solo con omega_valid): oltre = guasto
+  omega_meas_tol_deg_s: 1.0            # |omega_meas - omega_cmd| (solo con omega_valid): oltre = guasto
   trigger_max_d_deg: 90.0              # lo scatto richiede |d_k| < questo (nessuno scatto su un salto di fase)
   hb_send_hz: 20.0                     # heartbeat verso satellite_node (thread dedicato, MA vincolato al ciclo a 1 kHz: vedi hb_stall_s)
   hb_stall_s: 0.1                      # il heartbeat NON parte piu' se il ciclo di controllo non gira da piu' di cosi' (loop fermo, eccezione):
