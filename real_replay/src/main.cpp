@@ -1021,7 +1021,7 @@ franka::Torques runTaskCycle(ReplayLoop& loop, const franka::RobotState& s, doub
       c.sh->activation_ready.store(true, std::memory_order_release);
       c.activation_published = true;
     }
-    c.log->record(*c.sh, t, r.e_pos, r.e_rot);
+    c.log->record(*c.sh, t, r.e_pos, r.e_rot, s.O_F_ext_hat_K.data(), s.tau_ext_hat_filtered.data());
     if (c.guard_enabled) {
       const double fx = s.O_F_ext_hat_K[0], fy = s.O_F_ext_hat_K[1], fz = s.O_F_ext_hat_K[2];
       c.sh->e_pos_m.store(std::sqrt(r.e_pos[0] * r.e_pos[0] + r.e_pos[1] * r.e_pos[1] + r.e_pos[2] * r.e_pos[2]), std::memory_order_relaxed);

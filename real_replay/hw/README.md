@@ -157,7 +157,7 @@ Exit code: 0 HOLD_SAFE completato; 5 FAULT_NOMOTION; 6 FAULT_MOTION; **8 FAULT_G
 
 Log in `paths.log_dir` della config real_replay:
 - `<ts>_task_<kind>.csv`: il log del loop esistente;
-- `<ts>_task_<kind>_task.csv`: per ciclo, con stato, θ, età del campione, |e_pos|, |e_rot|;
+- `<ts>_task_<kind>_task.csv`: per ciclo, con stato, θ, età del campione, |e_pos|, |e_rot|, `O_F_ext_hat_K1..6` ([Fx Fy Fz Mx My Mz]) e `tau_ext_hat_filtered1..7` dallo stato di libfranka (zero in dry-run);
 - `<ts>_task_<kind>_events.csv`: eventi con timestamp (START, omega_valid, TRIGGER con θ e d_k, inizio/fine APPROACH, guasti, STOP).
 
 A fine run vengono stampati i numeri del risultato:

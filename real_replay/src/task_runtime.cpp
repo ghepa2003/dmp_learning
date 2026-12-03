@@ -214,7 +214,8 @@ bool TaskSource::twist(Eigen::Vector3d& v, Eigen::Vector3d& w) const {
 }
 
 // ---- Cycle log --------------------------------------------------------------------------------------------------
-void TaskCycleLog::record(const TaskShared& sh, double t_mono_s, const double e_pos[3], const double e_rot[3]) noexcept {
+void TaskCycleLog::record(const TaskShared& sh, double t_mono_s, const double e_pos[3], const double e_rot[3], const double f_ext[6],
+                          const double tau_ext[7]) noexcept {
   if (rec_.size() >= rec_.capacity()) return;
   TaskCycleRec r{};
   r.t_mono_s = t_mono_s;
@@ -229,6 +230,8 @@ void TaskCycleLog::record(const TaskShared& sh, double t_mono_s, const double e_
   }
   r.e_pos_m = std::sqrt(e_pos[0] * e_pos[0] + e_pos[1] * e_pos[1] + e_pos[2] * e_pos[2]);
   r.e_rot_rad = std::sqrt(e_rot[0] * e_rot[0] + e_rot[1] * e_rot[1] + e_rot[2] * e_rot[2]);
+  for (int k = 0; k < 6; ++k) r.O_F_ext_hat_K[k] = f_ext[k];
+  for (int k = 0; k < 7; ++k) r.tau_ext_hat_filtered[k] = tau_ext[k];
   rec_.push_back(r);  // capacity reserved: no allocation
 }
 
@@ -238,10 +241,16 @@ bool TaskCycleLog::writeCsv(const std::string& path, std::string* err) const {
     if (err) *err = "cannot create '" + path + "'";
     return false;
   }
-  std::fprintf(f, "t_mono_s,task_state,source_cmd,theta_deg,sample_age_ms,e_pos_m,e_rot_rad\n");
+  std::fprintf(f, "t_mono_s,task_state,source_cmd,theta_deg,sample_age_ms,e_pos_m,e_rot_rad");
+  for (int k = 1; k <= 6; ++k) std::fprintf(f, ",O_F_ext_hat_K%d", k);
+  for (int k = 1; k <= 7; ++k) std::fprintf(f, ",tau_ext_hat_filtered%d", k);
+  std::fprintf(f, "\n");
   for (const TaskCycleRec& r : rec_) {
-    std::fprintf(f, "%.6f,%.0f,%.0f,%.6f,%.3f,%.6e,%.6e\n", r.t_mono_s, r.task_state, r.source_cmd, r.theta_deg, r.sample_age_ms, r.e_pos_m,
+    std::fprintf(f, "%.6f,%.0f,%.0f,%.6f,%.3f,%.6e,%.6e", r.t_mono_s, r.task_state, r.source_cmd, r.theta_deg, r.sample_age_ms, r.e_pos_m,
                  r.e_rot_rad);
+    for (double v : r.O_F_ext_hat_K) std::fprintf(f, ",%.6e", v);
+    for (double v : r.tau_ext_hat_filtered) std::fprintf(f, ",%.6e", v);
+    std::fprintf(f, "\n");
   }
   std::fclose(f);
   return true;

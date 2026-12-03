@@ -614,6 +614,36 @@ static void testReleaseHoldConfig(const std::string& hw_path) {
   std::remove(tmp.c_str());
 }
 
+// 1 kHz task log: previous columns first and unchanged, then the libfranka external wrench and torques, in order
+static void testCycleLogColumns() {
+  std::printf("task log: columns\n");
+  const std::string path = "task_cycle_log_test.csv";  // in the test working directory, removed below
+  std::remove(path.c_str());
+  TaskShared sh;
+  TaskCycleLog log(2);
+  const double e_pos[3] = {3.0, 4.0, 0.0}, e_rot[3] = {0.0, 0.0, 2.0};
+  const double f_ext[6] = {1, 2, 3, 4, 5, 6}, tau_ext[7] = {11, 12, 13, 14, 15, 16, 17};
+  for (int i = 0; i < 3; ++i) log.record(sh, 1.0, e_pos, e_rot, f_ext, tau_ext);
+  std::string err, head, row;
+  check(log.size() == 2, "recording stops at capacity");
+  check(log.writeCsv(path, &err), "task log written " + err);
+  std::ifstream in(path);
+  std::getline(in, head);
+  std::getline(in, row);
+  std::string want = "t_mono_s,task_state,source_cmd,theta_deg,sample_age_ms,e_pos_m,e_rot_rad";
+  for (int k = 1; k <= 6; ++k) want += ",O_F_ext_hat_K" + std::to_string(k);
+  for (int k = 1; k <= 7; ++k) want += ",tau_ext_hat_filtered" + std::to_string(k);
+  check(head == want, "header: " + head);
+  std::vector<std::string> v;
+  std::stringstream ss(row);
+  for (std::string x; std::getline(ss, x, ',');) v.push_back(x);
+  bool ok = v.size() == 20 && std::stod(v[5]) == 5.0 && std::stod(v[6]) == 2.0;
+  for (int k = 0; ok && k < 6; ++k) ok = std::stod(v[7 + k]) == f_ext[k];
+  for (int k = 0; ok && k < 7; ++k) ok = std::stod(v[13 + k]) == tau_ext[k];
+  check(ok, "row values in the matching columns");
+  std::remove(path.c_str());
+}
+
 int main(int argc, char** argv) {
   if (argc < 3) {
     std::fprintf(stderr, "usage: %s <hw_config.yaml> <grasp_command_v2.yaml>\n", argv[0]);
@@ -629,6 +659,7 @@ int main(int argc, char** argv) {
   }
   testParams();
   testReleaseHoldConfig(argv[1]);
+  testCycleLogColumns();
   testWorker();
   testOrder();
   testMachine();

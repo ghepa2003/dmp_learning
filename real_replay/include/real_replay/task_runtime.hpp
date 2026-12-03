@@ -167,13 +167,20 @@ struct TaskCycleRec {
   double sample_age_ms;
   double e_pos_m;
   double e_rot_rad;
+  double O_F_ext_hat_K[6];         ///< franka::RobotState, log only: [Fx Fy Fz Mx My Mz] [N, Nm]
+  double tau_ext_hat_filtered[7];  ///< franka::RobotState, log only [Nm]
 };
 
 class TaskCycleLog {
  public:
-  explicit TaskCycleLog(std::size_t capacity) { rec_.reserve(capacity); }
+  /// Allocates AND touches every page (resize + clear), so that record() causes no first-touch page fault.
+  explicit TaskCycleLog(std::size_t capacity) {
+    rec_.resize(capacity);
+    rec_.clear();
+  }
   /// Called by the callback wrapper after loop.step(): no allocation (stops recording when full).
-  void record(const TaskShared& sh, double t_mono_s, const double e_pos[3], const double e_rot[3]) noexcept;
+  void record(const TaskShared& sh, double t_mono_s, const double e_pos[3], const double e_rot[3], const double f_ext[6],
+              const double tau_ext[7]) noexcept;
   bool writeCsv(const std::string& path, std::string* err) const;
   std::size_t size() const { return rec_.size(); }
 
