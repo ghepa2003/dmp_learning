@@ -183,6 +183,7 @@ HwTaskConfig loadHwTaskConfig(const std::string& path) {
     p.T_follow_s = num(tm, "T_follow_s", "timing");
     p.T_ramp_s = num(tm, "T_ramp_s", "timing");
     p.trigger_timeout_margin_s = num(tm, "trigger_timeout_margin_s", "timing");
+    if (tm["release_hold_s"]) p.release_hold_s = num(tm, "release_hold_s", "timing");
     const YAML::Node pl = req(r, "plan", "");
     p.omega_cmd_tol = num(pl, "omega_tol_deg_s", "plan") * kDeg;
     const YAML::Node dom = req(pl, "omega_domain_deg_s", "plan");
@@ -240,6 +241,7 @@ HwTaskConfig loadHwTaskConfig(const std::string& path) {
   };
   bad(!(p.psi_lo < p.psi_hi), "scene.psi_window_deg must be [lo, hi] with lo < hi");
   bad(!(p.contact_delay_s >= 0.0), "timing.contact_delay_s must be >= 0");
+  bad(!(std::isfinite(p.release_hold_s) && p.release_hold_s >= 0.0 && p.release_hold_s <= 30.0), "timing.release_hold_s in [0, 30]");
   bad(!(p.T_hold_stage2_s >= 0.0), "task.T_hold_stage2_s must be >= 0");
   bad(!(p.sat_timeout_s > 0.0 && p.trigger_max_age_s > 0.0 && p.T_age_s > 0.0), "timeouts must be > 0");
   bad(!(p.trigger_max_d > 0.0 && p.trigger_max_d <= sat::kPi), "task.trigger_max_d_deg in (0, 180]");
@@ -891,17 +893,33 @@ MachineActions TaskMachine::update(const MachineInputs& in) {
         fault(in, why);
       } else if (guardTrip(in, why)) {
         fault(in, why);
-      } else if (!rel_stopped_) {
-        if (in.sat_have && in.sat.state >= static_cast<std::uint32_t>(sat::SatState::kHold)) {
-          rel_stopped_ = true;
-          fig_.t_stopped = in.now_s;
-          a.source = SourceCmd::kFreeze;
-          issue(a, GripperCmd::kOpen, &reopen_id_);
-          reopen_issued_ = true;
-          t_reopen_ = in.now_s;
-          event(in.now_s, "satellite STOPPED: target frozen, gripper open commanded", f("%.2f s after the STOP", in.now_s - t_release_));
-        } else if (in.now_s - t_release_ > p_.sat_stop_ramp_s + p_.stop_wait_margin_s) {
-          fault(in, f("satellite not STOPPED %.1f s after the stop ramp command", p_.sat_stop_ramp_s + p_.stop_wait_margin_s));
+      } else if (!reopen_issued_) {  // hand still closed: wait for STOPPED, then for release_hold_s
+        if (!rel_stopped_) {
+          if (in.sat_have && in.sat.state >= static_cast<std::uint32_t>(sat::SatState::kHold)) {
+            rel_stopped_ = true;
+            fig_.t_stopped = in.now_s;
+            a.source = SourceCmd::kFreeze;
+            if (p_.release_hold_s > 0.0) {
+              event(in.now_s, "satellite STOPPED: target frozen, release hold started",
+                    f("%.2f s after the STOP, hand closed for %.2f s", in.now_s - t_release_, p_.release_hold_s));
+            }
+          } else if (in.now_s - t_release_ > p_.sat_stop_ramp_s + p_.stop_wait_margin_s) {
+            fault(in, f("satellite not STOPPED %.1f s after the stop ramp command", p_.sat_stop_ramp_s + p_.stop_wait_margin_s));
+          }
+        }
+        if (rel_stopped_) {
+          if (p_.release_hold_s > 0.0 && in.grip_state_valid && !in.grip_is_grasped) {
+            fault(in, "grasp lost during release hold");
+          } else if (in.now_s - fig_.t_stopped >= p_.release_hold_s) {  // 0: same cycle as STOPPED
+            issue(a, GripperCmd::kOpen, &reopen_id_);
+            reopen_issued_ = true;
+            t_reopen_ = in.now_s;
+            if (p_.release_hold_s > 0.0) {
+              event(in.now_s, "gripper: open commanded after the release hold", f("%.2f s after STOPPED", in.now_s - fig_.t_stopped));
+            } else {
+              event(in.now_s, "satellite STOPPED: target frozen, gripper open commanded", f("%.2f s after the STOP", in.now_s - t_release_));
+            }
+          }
         }
       } else if (in.grip_done_id >= reopen_id_) {
         if (in.grip_done_ok) {

@@ -89,6 +89,7 @@ struct TaskParams {
   double sat_ramp_s = kNaN;             ///< robot2.control.ramp_s
   double sat_omega_window_s = kNaN;     ///< robot2.control.omega_window_s
   double contact_delay_s = 0.0;
+  double release_hold_s = 0.0;          ///< timing.release_hold_s (optional): RELEASE, hand closed this long after STOPPED [s], [0, 30]
   double T_arm_min_s = kNaN, margin_arm_s = kNaN;
   double T_close_max_s = kNaN, T_follow_s = kNaN, T_ramp_s = kNaN;
   double trigger_timeout_margin_s = kNaN;

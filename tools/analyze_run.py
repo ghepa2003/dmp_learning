@@ -433,7 +433,9 @@ def analyze(prefix, sat_path=None):
         if n_ in ("gripper: released (open confirmed)", "gripper: opened after the fault"):
             t_open = t
     R["stop_to_open_s"] = t_open - t_stop if t_open and t_stop and t_open > t_stop else NAN
-    t_sst, _ = first(ev, "satellite STOPPED: target frozen, gripper open commanded")
+    t_sst, _ = first(ev, "satellite STOPPED: target frozen, gripper open commanded")  # release_hold_s == 0 (and older logs)
+    if t_sst is None:  # release_hold_s > 0: STOPPED and "gripper: open commanded after the release hold" are separate events
+        t_sst, _ = first(ev, "satellite STOPPED: target frozen, release hold started")
     R["sat_stopped_to_open_s"] = t_open - t_sst if t_open and t_sst else NAN
 
     # ---- task thread health (sat_link lines)

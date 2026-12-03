@@ -52,7 +52,7 @@ def test_cfg_dirs_real_config():
     cfg = REPO / "real_replay/hw/hw_config_snom_mockup_th0m10.yaml"
     d = cr.cfg_dirs(cfg)
     assert d["paths.log_dir"] == REPO / "real_replay/build/logs"
-    assert d["paths.build_dir"] == REPO / "real_replay/build"
+    assert d["paths.build_dir"] == REPO / "real_replay/build_hold"
     assert d["hw.log_dir"] is None
 
 
@@ -71,7 +71,7 @@ def test_steps_normal_and_dry():
     assert [n for n, _ in s] == ["a_plan", "b_reset_r2", "c_reset_r1", "d_status", "e_pose_read", "f_run"]
     m = dict(s)
     assert m["b_reset_r2"][-3:] == ["reset", "--robot", "2"] and m["c_reset_r1"][-3:] == ["reset", "--robot", "1"]
-    assert m["e_pose_read"] == [str(REPO / "real_replay/build/pose_read"), "--hw-config", str(p["cfg"]), "--samples", "20",
+    assert m["e_pose_read"] == [str(REPO / "real_replay/build_hold/pose_read"), "--hw-config", str(p["cfg"]), "--samples", "20",
                                 "--period-ms", "100", "--theta-from-robot2", "--phase-source", "flange",
                                 "--grasp-command", str(p["grasp_command"])]
     assert m["f_run"][-5:] == ["run", "--grasp-command", str(p["grasp_command"]), "--weights", "/w.yaml"]

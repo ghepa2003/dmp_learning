@@ -85,7 +85,7 @@ robot2:
     ramp_s: 2.0
     stop_ramp_s: 2.0                   # rampa di STOP normale (comando STOP_RAMP del task layer: RELEASE), e di Ctrl-C / heartbeat perso
     stop_hard_ramp_s: 0.5              # rampa del STOP duro (comando STOP: guasti del task layer). <= stop_ramp_s
-    hold_s: 1.0
+    hold_s: 10.0
     max_travel_deg: 0.0                # 0 = solo la finestra limita la corsa
     max_wait_start_s: 120.0            # in WAIT_START senza START per piu' di cosi': uscita (exit 3)
     countdown_s: 3
@@ -107,6 +107,7 @@ udp:
   hb_send_hz: 10.0                     # frequenza con cui hw.py run invia heartbeat
 
 timing:
+  release_hold_s: 5.0                  # RELEASE: pinza chiusa per cosi' dopo satellite STOPPED, poi apertura
   # T_c = tau + contact_delay_s. 0 = come l'executor del simulatore (theta_trig = wrapPi(theta* - omega*tau)): il braccio
   # arriva al goal quando la presa arriva al goal. provisional_delay_s del GraspCommand NON e' questo (e' solo diagnostico).
   # Il valore effettivo si misura: real_replay --mode task stampa "implied effective contact_delay_s" a fine run.
@@ -169,7 +170,7 @@ gripper:                               # Franka Hand del robot 1 (stadio 3). ena
 
 paths:
   libfranka_examples_dir: "/root/comanipulation_dualpanda/libfranka-active-control-non-rt/build/examples"
-  build_dir: "../build"
+  build_dir: "../build_hold"
   log_dir: "../build/logs"
 
 planner:

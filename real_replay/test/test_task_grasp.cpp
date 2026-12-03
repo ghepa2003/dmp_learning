@@ -1,5 +1,7 @@
 // Stage 3 (A+B): gripper interface, grasp/follow/release state machine, action order. No robot, no sockets.
 //   test_task_grasp <hw_config.yaml> <grasp_command_v2.yaml>
+#include <sstream>
+#include <fstream>
 #include <cmath>
 #include <cstdio>
 #include <functional>
@@ -520,6 +522,55 @@ static void testMachine() {
     h.runFor(0.05);
     check(h.in(TaskState::kFaultGrasp) && h.n_stop == 2, "fault during RELEASE: STOP_RAMP already sent, then a hard STOP is added (n_stop 2)");
   }
+  std::printf("grasp machine: release hold (timing.release_hold_s)\n");
+  {  // (a) 0 s: opening in the same cycle as STOPPED
+    TaskParams p = grasping();
+    p.release_hold_s = 0.0;
+    Harness h(p, nominalCmd());
+    h.runUntil([&] { return h.in(TaskState::kDone); }, 200.0);
+    check(h.in(TaskState::kDone) && h.countCmd(GripperCmd::kOpen) == 2 && h.cmds.back().c == GripperCmd::kOpen &&
+              h.cmds.back().t == h.m.figures().t_stopped,
+          "release_hold_s 0: opening commanded in the same cycle as STOPPED");
+  }
+  {  // (b) 5 s: no opening before 5 s, opening after
+    TaskParams p = grasping();
+    p.release_hold_s = 5.0;
+    Harness h(p, nominalCmd());
+    h.runUntil([&] { return std::isfinite(h.m.figures().t_stopped); }, 200.0);
+    const double t0 = h.m.figures().t_stopped;
+    h.runFor(4.99);
+    check(h.in(TaskState::kRelease) && h.countCmd(GripperCmd::kOpen) == 1, "release_hold_s 5: no opening before 5 s");
+    h.runFor(0.05);
+    const double dt = h.cmds.back().t - t0;
+    check(h.countCmd(GripperCmd::kOpen) == 2 && dt >= 5.0 && dt <= 5.002, "release_hold_s 5: opening commanded 5 s after STOPPED");
+    h.runUntil([&] { return h.in(TaskState::kDone); }, 60.0);
+    check(h.in(TaskState::kDone) && h.m.exitCode() == 0 && h.countCmd(GripperCmd::kOpen) == 2, "release_hold_s 5: DONE, exit 0, one release opening");
+  }
+  {  // (c) abort during the wait
+    TaskParams p = grasping();
+    p.release_hold_s = 5.0;
+    Harness h(p, nominalCmd());
+    h.runUntil([&] { return std::isfinite(h.m.figures().t_stopped); }, 200.0);
+    h.runFor(2.0);
+    check(h.in(TaskState::kRelease) && h.countCmd(GripperCmd::kOpen) == 1, "release hold: hand still closed 2 s after STOPPED");
+    h.abort = true;
+    h.runFor(0.001);
+    check(h.in(TaskState::kFaultGrasp) && h.countCmd(GripperCmd::kOpen) == 2 && h.cmds.back().c == GripperCmd::kOpen,
+          "Ctrl-C during the release hold: opening commanded at once");
+    h.runFor(1.0);
+    check(!h.m.gripperHolding() && h.countCmd(GripperCmd::kOpen) == 2, "Ctrl-C during the release hold: hand confirmed open");
+  }
+  {  // (d) object lost during the wait
+    TaskParams p = grasping();
+    p.release_hold_s = 5.0;
+    Harness h(p, nominalCmd());
+    h.runUntil([&] { return std::isfinite(h.m.figures().t_stopped); }, 200.0);
+    h.runFor(2.0);
+    h.g_grasped = false;
+    h.runFor(0.001);
+    check(h.in(TaskState::kFaultGrasp) && h.m.faultReason() == "grasp lost during release hold", "is_grasped false in the release hold -> FAULT_GRASP");
+    check(h.countCmd(GripperCmd::kOpen) == 2 && h.cmds.back().c == GripperCmd::kOpen, "grasp lost during the release hold: opening commanded");
+  }
   {  // stage-2 behaviour preserved when the gripper is disabled
     TaskParams p = g_params;
     p.grasp_enabled = false;
@@ -527,6 +578,40 @@ static void testMachine() {
     h.runUntil([&] { return h.in(TaskState::kDone); }, 120.0);
     check(h.in(TaskState::kDone) && h.cmds.empty(), "gripper disabled: APPROACH -> HOLD_SAFE -> DONE, no gripper command");
   }
+}
+
+// timing.release_hold_s: optional (default 0), accepted in [0, 30], anything else refused by loadHwTaskConfig
+static void testReleaseHoldConfig(const std::string& hw_path) {
+  std::printf("hw_config: timing.release_hold_s\n");
+  std::ifstream in(hw_path);
+  std::stringstream ss;
+  ss << in.rdbuf();
+  const std::string base = ss.str();
+  const std::size_t at = base.find("\ntiming:");
+  const std::size_t eol = at == std::string::npos ? at : base.find('\n', at + 1);
+  check(eol != std::string::npos && base.find("release_hold_s") == std::string::npos, "reference config: timing section without release_hold_s");
+  if (eol == std::string::npos) return;
+  check(loadHwTaskConfig(hw_path).p.release_hold_s == 0.0, "release_hold_s absent -> 0");
+  const std::string tmp = "release_hold_test_hw_config.yaml";  // in the test working directory, removed below
+  auto load = [&](const std::string& value, std::string& err) {
+    std::ofstream(tmp) << base.substr(0, eol + 1) << "  release_hold_s: " << value << "\n" << base.substr(eol + 1);
+    try {
+      return loadHwTaskConfig(tmp).p.release_hold_s;
+    } catch (const std::exception& e) {
+      err = e.what();
+      return std::nan("");
+    }
+  };
+  for (const char* v : {"0", "5.0", "30"}) {
+    std::string err;
+    check(load(v, err) == std::stod(v) && err.empty(), std::string("release_hold_s ") + v + " accepted");
+  }
+  for (const char* v : {"-1", "31", "nan", ".nan"}) {
+    std::string err;
+    load(v, err);
+    check(err.find("release_hold_s") != std::string::npos, std::string("release_hold_s ") + v + " refused: " + err);
+  }
+  std::remove(tmp.c_str());
 }
 
 int main(int argc, char** argv) {
@@ -543,6 +628,7 @@ int main(int argc, char** argv) {
     return 2;
   }
   testParams();
+  testReleaseHoldConfig(argv[1]);
   testWorker();
   testOrder();
   testMachine();
