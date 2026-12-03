@@ -18,7 +18,8 @@ Passi (cartella della run = <session-dir>/<AAAAmmdd_HHMMSS>_<scen>_<mode>_th0m<N
   b_reset_r2    hw.py reset --robot 2
   c_reset_r1    hw.py reset --robot 1
   d_status      hw.py status
-  e_pose_read   pose_read --hw-config <cfg> --samples 20 --period-ms 100 --theta-from-robot2 --phase-source flange --grasp-command <gc>
+  e_pose_read   pose_read --hw-config <cfg> --samples 20 --period-ms 100 --theta-from-robot2 --phase-source <scene.phase_source,
+                default flange: q7 per sinc> --grasp-command <gc>
   f_run         hw.py run --grasp-command <gc> --weights <pesi>
   g_analyze     tools/analyze_run.py <id nuovo> --log-dir real_replay/build/logs --out-md <cartella>/analyze.md [--sat <csv>]
                 (--sat solo se tra i log nuovi c'e' esattamente un *_satellite_node_<robot|dryrun>.csv; analyze_run lo
@@ -56,7 +57,7 @@ HW_PY_REL = HW_DIR_REL / "hw.py"
 ANALYZE_REL = Path("tools") / "analyze_run.py"
 ANALYZE_LOG_DIR_REL = Path("real_replay") / "build" / "logs"   # come da protocollo (= paths.log_dir delle config di campagna)
 BINARIES = ("satellite_node", "real_replay", "pose_read")
-SCENARIOS = ("snom", "somega", "sc")
+SCENARIOS = ("snom", "somega", "sc", "sinc")
 MODES = ("mockup", "nomock")
 MANIFEST = "run_manifest.json"
 PROMPT = "Invio per continuare, q per uscire: "
@@ -232,12 +233,14 @@ def build_steps(repo: Path, paths: dict, weights, dirs: dict, dry_run: bool) -> 
     build = dirs.get("paths.build_dir") or (repo / "real_replay" / "build")
     steps = [("a_plan", hw_cmd(repo, cfg, "plan", "--grasp-command", str(gc), "--weights", str(weights)))]
     if not dry_run:
+        # scene.phase_source della cfg (opzionale, default flange): la fase di pose_read e' quella pubblicata da satellite_node
+        phase = (cfg_value(Path(cfg).read_text(), "scene", "phase_source") if Path(cfg).is_file() else None) or "flange"
         steps += [
             ("b_reset_r2", hw_cmd(repo, cfg, "reset", "--robot", "2")),
             ("c_reset_r1", hw_cmd(repo, cfg, "reset", "--robot", "1")),
             ("d_status", hw_cmd(repo, cfg, "status")),
             ("e_pose_read", [str(build / "pose_read"), "--hw-config", str(cfg), "--samples", "20", "--period-ms", "100",
-                             "--theta-from-robot2", "--phase-source", "flange", "--grasp-command", str(gc)]),
+                             "--theta-from-robot2", "--phase-source", phase, "--grasp-command", str(gc)]),
         ]
     run = hw_cmd(repo, cfg, "run", "--grasp-command", str(gc), "--weights", str(weights))
     if dry_run:

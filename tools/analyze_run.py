@@ -22,6 +22,7 @@ Clocks:
 Phase at contact:
   - "task": theta of the latest datagram when the task thread saw the end of the approach, minus theta* (= SUMMARY);
   - "sat":  theta_flange of the satellite CSV at t_mono = t(TRIGGER event) + tau, minus theta*.
+  With "phase_source: q7" in the satellite meta, theta_q7 replaces theta_flange here and in the clock fit (row phase_source).
 Exit code is derived from the final state (DONE 0, FAULT_NOMOTION 5, FAULT_MOTION 6, FAULT_GRASP 8): a libfranka
 exception (exit 3) is not visible in these files.
 """
@@ -159,8 +160,9 @@ def wrap180(x):
 
 
 # ---- analysis ----------------------------------------------------------------------------------------------------
-def sat_clock_fit(task, sat):
-    """t_mono = a + b * t_sat from the datagrams seen by the task (theta matching on the constant-speed segment)."""
+def sat_clock_fit(task, sat, th_col="theta_flange_deg"):
+    """t_mono = a + b * t_sat from the datagrams seen by the task (theta matching on the constant-speed segment).
+    th_col: satellite column holding the PUBLISHED phase (theta_q7_deg with scene.phase_source q7)."""
     stamp = task["t_mono_s"] - task["sample_age_ms"] * 1e-3
     th = task["theta_deg"]
     ok = np.isfinite(stamp) & np.isfinite(th)
@@ -174,7 +176,7 @@ def sat_clock_fit(task, sat):
     seg = (sat["state"] == 2) & (np.abs(w - w_nom) < 1e-6)
     if seg.sum() < 1000:
         return None
-    ts, thf = sat["t"][seg], sat["theta_flange_deg"][seg]
+    ts, thf = sat["t"][seg], sat[th_col][seg]
     s = np.sign(w_nom)
     if not np.all(np.diff(s * thf) >= -1e-3):  # must be monotone (measured phase): else no unique match
         # keep the strictly monotone envelope
@@ -344,8 +346,12 @@ def analyze(prefix, sat_path=None):
             fbits = 0
         R["sat_faults"] = "0x%x [%s]" % (fbits, ",".join(n for k, n in enumerate(SAT_FAULT_BITS) if fbits >> k & 1))
         R["sat_git_head"] = smeta.get("git_head", "")[:12]
-        sat, _ = columns(sat_path, ["t", "state", "theta_flange_deg", "e_q7", "omega_cmd_deg_s", "faults", "period", "success_rate"])
-        fit = sat_clock_fit(task, sat)
+        # the task sees the published phase: from q7 when the satellite meta says so (tilted axis), else from the flange
+        th_col = "theta_q7_deg" if smeta.get("phase_source") == "q7" else "theta_flange_deg"
+        if th_col == "theta_q7_deg":
+            R["phase_source"] = "q7"
+        sat, _ = columns(sat_path, ["t", "state", th_col, "e_q7", "omega_cmd_deg_s", "faults", "period", "success_rate"])
+        fit = sat_clock_fit(task, sat, th_col)
         if fit:
             R["sat_clock_ppm"] = (fit["b"] - 1.0) * 1e6
             R["sat_clock_resid_ms"] = fit["resid_ms"]
@@ -356,7 +362,7 @@ def analyze(prefix, sat_path=None):
                 if math.isfinite(tau):
                     ts_c = to_sat(t_trig + tau)
                     if sat["t"][0] <= ts_c <= sat["t"][-1]:
-                        R["phase_contact_sat_deg"] = wrap180(float(np.interp(ts_c, sat["t"], sat["theta_flange_deg"])) - theta_star)
+                        R["phase_contact_sat_deg"] = wrap180(float(np.interp(ts_c, sat["t"], sat[th_col])) - theta_star)
             if t_end:
                 R["e_q7_approach_end_deg"] = float(np.interp(to_sat(t_end), sat["t"], e7))
         else:

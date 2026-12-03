@@ -8,6 +8,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 import yaml
 
@@ -118,15 +119,15 @@ class PlanTest(unittest.TestCase):
     def test_omega_positiva_theta_end_fuori_finestra(self):
         cfg = copy.deepcopy(self.cfg)
         cfg["scene"]["omega_deg_s"] = 2.0
-        cmd = dict(self.cmd, omega_deg_s=2.0, theta_star_deg=-10.0)
-        cmd["k"], cmd["goal_pose"] = planner_goal(cmd)  # theta* cambiato: il goal deve seguirlo (coerenza comando <-> scena)
+        with open(CMD) as f:  # goal del file di esempio, raggiungibile: self.cmd ha il goal del planner, che a theta* -10 non lo e'
+            cmd = dict(yaml.safe_load(f), omega_deg_s=2.0, theta_star_deg=-10.0)
         # theta_trig = -10 - 2*21.466 = -52.932; s=+1: theta0 <= -68.932 (condizione A)
-        ok, checks, info = self.plan(cfg=cfg, cmd=cmd, theta0=-100.0)
+        # coerenza comando <-> scena neutralizzata solo qui (ha i suoi test in CommandSceneTest): deve fallire SOLO D
+        with mock.patch.object(hw, "check_command_scene", return_value=(True, "neutralizzato nel test", True)):
+            ok, checks, info = self.plan(cfg=cfg, cmd=cmd, theta0=-100.0)
         self.assertFalse(ok)
         self.assertAlmostEqual(info["theta_end"], -10.0 + 2.0 * 13.0, places=9)
-        # a theta* -10 il goal coerente non e' raggiungibile dal robot 1: la portata non e' l'oggetto di questo test
-        self.assertEqual([n for n in failed(checks) if not n.startswith("verifica cinematica")],
-                         ["D: theta_end = theta* + omega*(T_close_max+T_follow+T_ramp) dentro la finestra con margine"])
+        self.assertEqual(failed(checks), ["D: theta_end = theta* + omega*(T_close_max+T_follow+T_ramp) dentro la finestra con margine"])
 
     def test_schema_v2(self):
         cmd = dict(self.cmd, goal_pose=None)
