@@ -57,7 +57,10 @@ HW_PY_REL = HW_DIR_REL / "hw.py"
 ANALYZE_REL = Path("tools") / "analyze_run.py"
 ANALYZE_LOG_DIR_REL = Path("real_replay") / "build" / "logs"   # come da protocollo (= paths.log_dir delle config di campagna)
 BINARIES = ("satellite_node", "real_replay", "pose_read")
-SCENARIOS = ("snom", "somega", "sc", "sinc")
+SCENARIOS = ("snom", "somega", "sc", "sinc",
+             "cz050", "cyp080", "w330", "cym100", "snomctl", "snomd394", "snomd374", "snomd354")   # prove limite
+CFG_SCENARIO = {"snomctl": "snom"}                                                  # config S-nom, comando nuovo
+GC_SCENARIO = {"snomd394": "snomctl", "snomd374": "snomctl", "snomd354": "snomctl"}  # config con D ridotto
 MODES = ("mockup", "nomock")
 MANIFEST = "run_manifest.json"
 PROMPT = "Invio per continuare, q per uscire: "
@@ -78,7 +81,7 @@ def theta_tag(theta0: int) -> str:
 
 
 def weight_tag(scenario: str) -> str:
-    return "w3" if scenario == "somega" else "w2"
+    return {"somega": "w3", "w330": "w33"}.get(scenario, "w2")
 
 
 def derive_paths(repo: Path, scenario: str, mode: str, theta0: int) -> dict:
@@ -90,8 +93,8 @@ def derive_paths(repo: Path, scenario: str, mode: str, theta0: int) -> dict:
     tt = theta_tag(theta0)
     return {
         "tag": "%s_%s_%s" % (scenario, mode, tt),
-        "cfg": repo / HW_DIR_REL / ("hw_config_%s_%s_%s.yaml" % (scenario, mode, tt)),
-        "grasp_command": repo / GC_DIR_REL / ("grasp_cmd_%s_%s_%s.yaml" % (scenario, weight_tag(scenario), tt)),
+        "cfg": repo / HW_DIR_REL / ("hw_config_%s_%s_%s.yaml" % (CFG_SCENARIO.get(scenario, scenario), mode, tt)),
+        "grasp_command": repo / GC_DIR_REL / ("grasp_cmd_%s_%s_%s.yaml" % (GC_SCENARIO.get(scenario, scenario), weight_tag(scenario), tt)),
     }
 
 
